@@ -34,7 +34,13 @@ export function refreshCookieOptions(app: UmuApp) {
     // (COOKIE_SECURE=false) for local HTTP dev instead (security review,
     // 13 Oct 2026).
     secure: process.env.COOKIE_SECURE !== 'false',
-    sameSite: 'lax' as const,
+    // 'none' (not 'lax'): the frontend and backend sit on different
+    // top-level domains (e.g. vercel.app vs railway.app), making every
+    // request cross-site - a browser never attaches a Lax cookie to a
+    // cross-site fetch/XHR, only to a top-level navigation, so the
+    // silent refresh call could never actually carry this cookie.
+    // Requires secure:true, which is already set above.
+    sameSite: 'none' as const,
     path: refreshCookiePath(app),
     maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days, matching REFRESH_TOKEN_TTL_DAYS
   };
