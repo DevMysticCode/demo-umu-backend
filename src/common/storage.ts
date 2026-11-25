@@ -16,6 +16,7 @@ import {
   BlobSASPermissions,
   ContainerClient,
 } from '@azure/storage-blob';
+import { DefaultAzureCredential } from '@azure/identity';
 import type { Readable } from 'stream';
 import type { MulterOptions } from '@nestjs/platform-express/multer/interfaces/multer-options.interface';
 import type { StorageEngine } from 'multer';
@@ -24,14 +25,28 @@ import type { StorageEngine } from 'multer';
  * Single source of truth for file-upload storage.
  *
  * Three backends, chosen at boot from env (checked in this order —
- * Azure wins if both AZURE_STORAGE_CONNECTION_STRING and
- * S3_UPLOADS_BUCKET are somehow set, since S3 mode is leftover from an
+ * Azure wins if both AZURE_STORAGE_CONNECTION_STRING/AZURE_STORAGE_ACCOUNT
+ * and S3_UPLOADS_BUCKET are somehow set, since S3 mode is leftover from an
  * abandoned AWS App Runner plan and AWS isn't used by this project
  * going forward):
  *   - Azure mode → when AZURE_STORAGE_CONNECTION_STRING is set (the
  *                  Azure production target). Streams uploads straight
  *                  to Blob Storage via a custom multer StorageEngine
  *                  below — container disk never touches a user file.
+ *                  Two auth paths, picked automatically:
+ *                    - connection string → account-key auth, SAS links
+ *                      signed with the key directly. Local/dev default.
+ *                    - AZURE_STORAGE_ACCOUNT set, no connection string →
+ *                      managed-identity auth via DefaultAzureCredential,
+ *                      for storage accounts with shared-key access
+ *                      disabled. SAS links are signed with a user
+ *                      delegation key instead (azureUserDelegationSas).
+ *                  AZURE_UPLOADS_PUBLIC_VIA_API=true additionally routes
+ *                  the "public" buckets into the private container and
+ *                  serves them through this API (PublicUploadsController)
+ *                  rather than a public/anonymous container — needed
+ *                  when the storage account disallows anonymous
+ *                  container access too.
  *   - S3 mode    → when S3_UPLOADS_BUCKET is set. Kept for the
  *                  already-written AWS path; not the active production
  *                  mode for this project.
@@ -95,7 +110,25 @@ function s3(): S3Client {
 const azureConnectionString = process.env.AZURE_STORAGE_CONNECTION_STRING ?? '';
 const azurePublicContainerName = process.env.AZURE_UPLOADS_PUBLIC_CONTAINER ?? 'uploads-public';
 const azurePrivateContainerName = process.env.AZURE_UPLOADS_PRIVATE_CONTAINER ?? 'uploads-private';
-export const isAzureMode = Boolean(azureConnectionString);
+
+// Managed-identity auth: AZURE_STORAGE_ACCOUNT (account name only, no
+// secret) + DefaultAzureCredential, for storage accounts that disable
+// shared-key access entirely. Checked only when there's no connection
+// string, so existing connection-string deployments are unaffected.
+const azureStorageAccount = process.env.AZURE_STORAGE_ACCOUNT ?? '';
+const azureManagedIdentity = !azureConnectionString && Boolean(azureStorageAccount);
+export const isAzureMode = Boolean(azureConnectionString) || Boolean(azureStorageAccount);
+
+// When the storage account has no public/anonymous containers allowed
+// (same shared-key-disabled accounts above typically also block
+// anonymous container access), public buckets (property-images,
+// job-photos) can't be served as a bare https://.../container/blob
+// URL. Set AZURE_UPLOADS_PUBLIC_VIA_API=true to instead store them in
+// the private container and serve them through this API at
+// GET /uploads/<bucket>/<file> (see PublicUploadsController) — the
+// same unauthenticated-but-API-fronted shape disk mode already uses.
+export const isAzurePublicViaApi =
+  isAzureMode && process.env.AZURE_UPLOADS_PUBLIC_VIA_API === 'true';
 
 // True whenever uploads bypass the container's own local disk entirely
 // — the generic "is this a cloud mode" check that most call sites
@@ -108,14 +141,52 @@ export const isRemoteMode = isAzureMode || isS3Mode;
 let _azureBlobService: BlobServiceClient | null = null;
 function azureBlobService(): BlobServiceClient {
   if (!_azureBlobService) {
-    _azureBlobService = BlobServiceClient.fromConnectionString(azureConnectionString);
+    _azureBlobService = azureManagedIdentity
+      ? new BlobServiceClient(
+          `https://${azureStorageAccount}.blob.core.windows.net`,
+          new DefaultAzureCredential(),
+        )
+      : BlobServiceClient.fromConnectionString(azureConnectionString);
   }
   return _azureBlobService;
 }
 
 function azureContainer(bucket: string): ContainerClient {
-  const name = PUBLIC_BUCKETS.has(bucket) ? azurePublicContainerName : azurePrivateContainerName;
+  // isAzurePublicViaApi routes public buckets into the private
+  // container too — they're fronted by our own API instead of a
+  // public/anonymous container, which the managed-identity storage
+  // accounts this flag is for don't allow anyway.
+  const isPublicBucket = PUBLIC_BUCKETS.has(bucket) && !isAzurePublicViaApi;
+  const name = isPublicBucket ? azurePublicContainerName : azurePrivateContainerName;
   return azureBlobService().getContainerClient(name);
+}
+
+// User-delegation SAS: the managed-identity equivalent of signing with
+// the account key directly. Requires the identity to have (at least)
+// Storage Blob Data Contributor, which also covers the delegation-key
+// request itself. Fetched fresh per call rather than cached — these
+// calls are infrequent (one per presigned-URL request) and a cached
+// key outliving its own SAS's expiry window is a bug waiting to
+// happen, not a cost worth optimising away.
+async function azureUserDelegationSas(
+  container: ContainerClient,
+  blobName: string,
+  ttlSec: number,
+): Promise<string> {
+  const startsOn = new Date();
+  const expiresOn = new Date(Date.now() + ttlSec * 1000);
+  const delegationKey = await azureBlobService().getUserDelegationKey(startsOn, expiresOn);
+  return generateBlobSASQueryParameters(
+    {
+      containerName: container.containerName,
+      blobName,
+      permissions: BlobSASPermissions.parse('r'),
+      startsOn,
+      expiresOn,
+    },
+    delegationKey,
+    azureStorageAccount,
+  ).toString();
 }
 
 // Azure's SDK wants the account name/key as a SharedKeyCredential to
@@ -123,6 +194,10 @@ function azureContainer(bucket: string): ContainerClient {
 // itself parses — pull them back out of the same connection string
 // rather than asking for three separate env vars that could drift out
 // of sync with each other.
+//
+// Only called in connection-string mode. Managed-identity mode
+// (azureManagedIdentity) has no account key at all — it signs SAS
+// tokens via azureUserDelegationSas() instead.
 function azureSharedKeyCredential(): StorageSharedKeyCredential {
   const accountNameMatch = azureConnectionString.match(/AccountName=([^;]+)/);
   const accountKeyMatch = azureConnectionString.match(/AccountKey=([^;]+)/);
@@ -364,9 +439,14 @@ export function storedFilename(file: any): string {
  * and the storage swap shouldn't ripple through that contract.
  */
 export function publicUrlFor(bucket: string, filename: string): string {
-  if (isAzureMode && PUBLIC_BUCKETS.has(bucket)) {
+  if (isAzureMode && PUBLIC_BUCKETS.has(bucket) && !isAzurePublicViaApi) {
     return `${azureContainer(bucket).url}/${bucket}/${filename}`;
   }
+  // isAzurePublicViaApi: public buckets live in the private container
+  // (see azureContainer above) and are fronted by our own API instead
+  // of a bare container URL — falls through to the relative
+  // `/uploads/<bucket>/<file>` form at the bottom of this function,
+  // same shape disk mode uses, which PublicUploadsController serves.
   if (isS3Mode && PUBLIC_BUCKETS.has(bucket)) {
     return `https://${s3Bucket}.s3.${s3Region}.amazonaws.com/${bucket}/${filename}`;
   }
@@ -494,15 +574,17 @@ export async function presignGet(key: string, ttlSec = 600): Promise<string> {
     const bucket = key.split('/')[0];
     const container = azureContainer(bucket);
     const blockBlobClient = container.getBlockBlobClient(key);
-    const sas = generateBlobSASQueryParameters(
-      {
-        containerName: container.containerName,
-        blobName: key,
-        permissions: BlobSASPermissions.parse('r'),
-        expiresOn: new Date(Date.now() + clamped * 1000),
-      },
-      azureSharedKeyCredential(),
-    ).toString();
+    const sas = azureManagedIdentity
+      ? await azureUserDelegationSas(container, key, clamped)
+      : generateBlobSASQueryParameters(
+          {
+            containerName: container.containerName,
+            blobName: key,
+            permissions: BlobSASPermissions.parse('r'),
+            expiresOn: new Date(Date.now() + clamped * 1000),
+          },
+          azureSharedKeyCredential(),
+        ).toString();
     return `${blockBlobClient.url}?${sas}`;
   }
 
