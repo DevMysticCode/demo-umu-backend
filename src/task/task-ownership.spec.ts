@@ -24,8 +24,9 @@ function makeService() {
   };
   const rewardsStub: any = { award: jest.fn() };
   const stampEvaluatorStub: any = { evaluatePassport: jest.fn().mockResolvedValue(undefined) };
+  const filesStub: any = { buildSignedUrl: jest.fn().mockReturnValue('/files/mock') };
   return {
-    svc: new TaskService(prismaStub, passportServiceStub, rewardsStub, stampEvaluatorStub),
+    svc: new TaskService(prismaStub, passportServiceStub, rewardsStub, stampEvaluatorStub, filesStub),
     prismaStub,
     passportServiceStub,
   };

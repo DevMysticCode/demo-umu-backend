@@ -9,6 +9,10 @@ import { PassportService } from '../passport/passport.service';
 import { RewardsService } from '../rewards/rewards.service';
 import { sectionBonusActionKey } from '../rewards/section-bonuses';
 import { StampEvaluatorService } from '../rewards/stamp-evaluator';
+import { FilesService } from '../files/files.service';
+import { uploadsPathFrom, PUBLIC_BUCKETS } from '../common/storage';
+
+const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3002';
 
 @Injectable()
 export class TaskService {
@@ -17,7 +21,26 @@ export class TaskService {
     private passportService: PassportService,
     private rewards: RewardsService,
     private stampEvaluator: StampEvaluatorService,
+    private files: FilesService,
   ) {}
+
+  // Same fix as passport.service.ts's resolveAnswerFileUrls (the "can't
+  // view certificate" bug, Landlord Passport) — passport-docs and every
+  // other upload bucket here is PRIVATE, so the raw /uploads/... path
+  // this app ever stored 404s on its own. This endpoint (GET
+  // /tasks/:id/questions, the per-task question list) was missed when
+  // that fix went in, so a document uploaded through it showed its
+  // filename but 404'd on view/download — found 25 Nov 2026 testing a
+  // fresh upload end-to-end.
+  private resolveFileUrl(url: string | null | undefined, viewerUserId: string): string | null | undefined {
+    if (!url) return url;
+    const uploadsPath = uploadsPathFrom(url);
+    if (!uploadsPath) return url; // already a full non-uploads URL - leave as-is
+    const bucket = uploadsPath.match(/^\/uploads\/([^/]+)\//)?.[1];
+    if (!bucket || PUBLIC_BUCKETS.has(bucket)) return url;
+    const relPath = uploadsPath.replace(/^\/uploads\//, '');
+    return `${BASE_URL}${this.files.buildSignedUrl(relPath, viewerUserId)}`;
+  }
 
   async getTaskQuestions(taskId: string, userId: string) {
     const task = await this.prisma.passportSectionTask.findUnique({
@@ -130,7 +153,7 @@ export class TaskService {
       answer: question.answer
         ? question.answer.answerText ||
           question.answer.answerJson ||
-          question.answer.fileUrl
+          this.resolveFileUrl(question.answer.fileUrl, userId)
         : null,
       completed: question.status === 'COMPLETED',
     }));
