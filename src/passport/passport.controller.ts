@@ -22,7 +22,8 @@ import { PassportService } from './passport.service';
 import { PassportEventsService } from './passport-events.service';
 import { PassportActionsService } from './passport-actions.service';
 import { JwtAuthGuard } from '../auth/jwt.guard';
-import { createUploadStorage, publicUrlFor, storedFilename, isRemoteMode, IMAGE_MIME_TYPES } from '../common/storage';
+import { createUploadStorage, publicUrlFor, storedFilename, IMAGE_MIME_TYPES } from '../common/storage';
+import { FilesService } from '../files/files.service';
 import { CreatePassportDto } from './dto/create-passport.dto';
 import { ConvertToSellerDto } from './dto/convert-to-seller.dto';
 import { SetPassportTypeDto } from './dto/set-passport-type.dto';
@@ -52,7 +53,12 @@ const COLLABORATOR_EMAIL_CHECK_THROTTLE = { default: { limit: 15, ttl: 60_000 } 
  * S3/Azure-mode public URLs are already absolute and returned unchanged.
  */
 function absoluteUploadUrl(req: any, relativeOrAbsolute: string): string {
-  if (isRemoteMode) return relativeOrAbsolute;
+  // publicUrlFor() now always returns a relative path in every storage
+  // mode (S9 fix — public buckets no longer resolve to a bare permanent
+  // cloud URL), so detect absolute-vs-relative by content instead of by
+  // mode; a private bucket's signed URL (FilesService) is also always
+  // relative and needs the same host prefix.
+  if (/^https?:\/\//.test(relativeOrAbsolute)) return relativeOrAbsolute;
   // Trust request headers first — every reverse-proxied deploy (Railway,
   // Vercel, Cloudflare) sets x-forwarded-proto/x-forwarded-host, and Express
   // parses those when trust proxy is on. Fall back to req.protocol / host
@@ -75,6 +81,7 @@ export class PassportController {
     private passportService: PassportService,
     private events: PassportEventsService,
     private actionsService: PassportActionsService,
+    private files: FilesService,
   ) {}
 
   @Post('create')
@@ -1332,11 +1339,13 @@ export class PassportController {
       req.user.id,
     );
     if (!hasAccess) throw new ForbiddenException('Access denied');
-    const relativeOrAbsolute = publicUrlFor('property-images', storedFilename(file));
-    // S3 mode returns an absolute URL; disk mode returns a relative
-    // path which we resolve against the incoming request so URLs work
-    // on whatever host the app is actually being served from.
-    const url = absoluteUploadUrl(req, relativeOrAbsolute);
+    const bareRelative = publicUrlFor('property-images', storedFilename(file));
+    // Signed immediately so the gallery editor's own preview works
+    // right after upload — the passport's image list is persisted from
+    // the bare canonical path regardless of what gets echoed back here
+    // (PassportService.updatePropertyImages).
+    const signedRelative = this.files.signPublicUrlIfApplicable(bareRelative) ?? bareRelative;
+    const url = absoluteUploadUrl(req, signedRelative);
     return {
       url,
       name: file.originalname,

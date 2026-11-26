@@ -3,14 +3,12 @@ import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
-import { join } from 'path';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/all-exceptions.filter';
 import { validateEnv, warnIfHmlrLooksLikeTestStub } from './common/env.validation';
 import { initSentry } from './common/sentry';
-import { isSafeToRenderInline, isRemoteMode } from './common/storage';
 import { ALLOWED_ORIGINS } from './common/cors-origins';
 import { swaggerBasicAuth } from './common/swagger-basic-auth';
 import { buildFilteredDocument } from './common/swagger-filter-document';
@@ -75,44 +73,16 @@ async function bootstrap() {
   // side. Without this, unhandled throws leak table/column names.
   app.useGlobalFilters(new AllExceptionsFilter());
 
-  // Static serving — PUBLIC buckets only. Sensitive buckets
-  // (documents/, anything containing user PII like passport answer
-  // files) deliberately MISS this mount, so a direct GET /uploads/
-  // /documents/abc.pdf 404s. Those files must be fetched via the
-  // signed-URL endpoint /files/:bucket/:filename (see FilesController).
-  //
-  // In S3/Azure mode (production), public buckets serve directly from
-  // the cloud provider's own public URL — this process never sees those
-  // requests, so we skip the static mount entirely. Disk mode (local
-  // dev, and Railway's current disk+volume setup) keeps the per-bucket
-  // allow-list so adding a new public bucket is explicit.
-  if (!isRemoteMode) {
-    const uploadsRoot = join(process.cwd(), 'uploads');
-    const publicBuckets = ['property-images', 'job-photos'];
-    for (const bucket of publicBuckets) {
-      app.useStaticAssets(join(uploadsRoot, bucket), {
-        prefix: `/uploads/${bucket}`,
-        setHeaders: (res, path) => {
-          // Defence in depth on top of the upload-time mimetype
-          // allow-list (storage.ts): a scoped CSP that denies this
-          // response any script/style/frame capability even if it were
-          // ever interpreted as HTML/SVG, plus nosniff so the browser
-          // never overrides our Content-Type by sniffing bytes, plus
-          // `attachment` for any file whose extension isn't one this
-          // app's own upload pipeline can produce (covers anything
-          // uploaded before this fix existed).
-          res.setHeader(
-            'Content-Security-Policy',
-            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
-          );
-          res.setHeader('X-Content-Type-Options', 'nosniff');
-          if (!isSafeToRenderInline(path)) {
-            res.setHeader('Content-Disposition', 'attachment');
-          }
-        },
-      });
-    }
-  }
+  // PUBLIC buckets (property-images, job-photos) used to be served here
+  // via an unsigned static mount in disk mode — removed as part of the
+  // S9 signed-public-URL fix (security retest finding S9). Every public-
+  // bucket request now goes through PublicUploadsController
+  // (GET /uploads/:bucket/:filename?exp=&sig=) in every storage mode,
+  // so a request with no valid signature 404s/403s instead of serving
+  // the file forever to anyone with the old permanent link. Sensitive
+  // buckets (documents/, anything containing user PII) were never
+  // reachable here either way — those go through the owner-checked
+  // signed-URL endpoint, /files/:bucket/:filename (see FilesController).
 
   // CORS allow-list driven by env. Comma-separated origins (full
   // scheme+host, no trailing slash). Falls back to a sensible default

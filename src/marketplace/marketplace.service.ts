@@ -181,6 +181,18 @@ export class MarketplaceService {
     return `${BASE_URL}${this.files.buildSignedUrl(relPath, viewerUserId)}`;
   }
 
+  // job-photos (listing photos, public — anonymous browsers see these)
+  // now go out signed and time-limited rather than as a permanent public
+  // URL (security retest finding S9). No viewer/ownership check, same as
+  // every other public-bucket read.
+  private signPhotoUrl(url: string): string {
+    return this.files.signPublicUrlIfApplicable(url) ?? url;
+  }
+
+  private signPhotoUrls(photos: string[] | null | undefined): string[] {
+    return (photos ?? []).map((p) => this.signPhotoUrl(p));
+  }
+
   async listCategories(): Promise<MarketplaceCategoryDto[]> {
     const rows = await this.prisma.marketplaceCategory.findMany({
       orderBy: { sortOrder: 'asc' },
@@ -223,7 +235,7 @@ export class MarketplaceService {
       description: job.description,
       availableDates: Array.isArray(job.availableDates) ? (job.availableDates as string[]) : [],
       photoBgs: Array.isArray(job.photoBgs) ? (job.photoBgs as string[]) : [],
-      photos: job.photos ?? [],
+      photos: this.signPhotoUrls(job.photos),
       postcode: job.postcode,
       status: job.status,
       customerId: job.customerId,
@@ -254,7 +266,10 @@ export class MarketplaceService {
         availableDates: dto.availableDates ?? [],
         budgetMin: dto.budgetMin,
         budgetMax: dto.budgetMax ?? null,
-        photos: dto.photos,
+        // Canonicalize to the bare path even if the client echoes back a
+        // signed URL from the upload response — never persist a value
+        // that carries its own expiry.
+        photos: (dto.photos ?? []).map((p) => this.files.canonicalizePublicUrl(p)),
         // No mock gradient backdrop on real posts — the photos[0] becomes
         // the header on the detail page.
         photoBg: null,
@@ -422,7 +437,8 @@ export class MarketplaceService {
     // builds the CSS `linear-gradient(...) url(...)` expression itself.
     // This keeps demo gradients working without bleeding a half-built
     // CSS string into responses.
-    const firstPhoto: string | null = Array.isArray(job.photos) && job.photos.length ? job.photos[0] : null;
+    const firstPhoto: string | null =
+      Array.isArray(job.photos) && job.photos.length ? this.signPhotoUrl(job.photos[0]) : null;
     return {
       id: job.id,
       title: job.title,

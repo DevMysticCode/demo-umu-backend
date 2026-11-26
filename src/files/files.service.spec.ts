@@ -200,3 +200,72 @@ describe('FilesService - userOwnsFilePath (avatars, job-evidence)', () => {
     ).rejects.toThrow(/does not own/i);
   });
 });
+
+// Public-bucket signing (security retest finding S9) — no userId/DB
+// ownership involved, unlike the private-file flow above, since these
+// buckets are deliberately visible to anonymous visitors.
+describe('FilesService - public bucket signing', () => {
+  beforeAll(() => {
+    process.env.JWT_SECRET = 'sentinel-secret-at-least-sixteen-chars';
+  });
+
+  it('buildPublicSignedUrl produces /uploads/<bucket>/<file>?exp=&sig= with no userId', () => {
+    const { svc } = makeSvc();
+    const url = svc.buildPublicSignedUrl('property-images', 'abc.jpg');
+    expect(url).toMatch(/^\/uploads\/property-images\/abc\.jpg\?/);
+    expect(url).not.toContain('u=');
+    expect(url).toContain('exp=');
+    expect(url).toMatch(/sig=[0-9a-f]{64}/);
+  });
+
+  it('verifyPublicSignature accepts a just-minted signature', () => {
+    const { svc } = makeSvc();
+    const url = svc.buildPublicSignedUrl('job-photos', 'xyz.png');
+    const [, query] = url.split('?');
+    const params = new URLSearchParams(query);
+    expect(() =>
+      svc.verifyPublicSignature('job-photos/xyz.png', params.get('sig')!, params.get('exp')!),
+    ).not.toThrow();
+  });
+
+  it('verifyPublicSignature rejects an expired link', () => {
+    const { svc } = makeSvc();
+    const url = svc.buildPublicSignedUrl('job-photos', 'xyz.png', -10);
+    const [, query] = url.split('?');
+    const params = new URLSearchParams(query);
+    expect(() =>
+      svc.verifyPublicSignature('job-photos/xyz.png', params.get('sig')!, params.get('exp')!),
+    ).toThrow(/expired/i);
+  });
+
+  it('verifyPublicSignature rejects a tampered path (signature was for a different file)', () => {
+    const { svc } = makeSvc();
+    const url = svc.buildPublicSignedUrl('job-photos', 'xyz.png');
+    const [, query] = url.split('?');
+    const params = new URLSearchParams(query);
+    expect(() =>
+      svc.verifyPublicSignature('job-photos/other.png', params.get('sig')!, params.get('exp')!),
+    ).toThrow(/invalid signature/i);
+  });
+
+  it('signPublicUrlIfApplicable re-signs a public-bucket path and leaves private buckets untouched', () => {
+    const { svc } = makeSvc();
+    const signed = svc.signPublicUrlIfApplicable('/uploads/property-images/abc.jpg');
+    expect(signed).toMatch(/^\/uploads\/property-images\/abc\.jpg\?exp=\d+&sig=[0-9a-f]{64}$/);
+
+    const privateUnchanged = svc.signPublicUrlIfApplicable('/uploads/documents/abc.pdf');
+    expect(privateUnchanged).toBe('/uploads/documents/abc.pdf');
+  });
+
+  it('canonicalizePublicUrl strips a previous signature and host down to the bare path', () => {
+    const { svc } = makeSvc();
+    const signed = svc.buildPublicSignedUrl('property-images', 'abc.jpg');
+    const roundTripped = `https://api.example.com${signed}`;
+    expect(svc.canonicalizePublicUrl(roundTripped)).toBe('/uploads/property-images/abc.jpg');
+  });
+
+  it('canonicalizePublicUrl leaves a non-public-bucket URL unchanged', () => {
+    const { svc } = makeSvc();
+    expect(svc.canonicalizePublicUrl('/uploads/documents/abc.pdf')).toBe('/uploads/documents/abc.pdf');
+  });
+});

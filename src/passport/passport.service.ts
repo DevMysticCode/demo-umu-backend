@@ -2877,12 +2877,18 @@ export class PassportService {
     if (!passport.propertyId)
       throw new BadRequestException('This passport has no linked property');
 
+    // Canonicalize before persisting — the editor round-trips whatever
+    // GET returned (now signed, see getPropertyImages below), so without
+    // this an expiring signed URL would get saved straight into the
+    // database (security retest finding S9).
+    const canonicalImages = images.map((img) => this.files.canonicalizePublicUrl(img));
+
     await this.prisma.property.update({
       where: { id: passport.propertyId },
-      data: { images },
+      data: { images: canonicalImages },
     });
 
-    return { images };
+    return { images: canonicalImages };
   }
 
   async getPropertyImages(passportId: string, userId: string) {
@@ -2902,7 +2908,8 @@ export class PassportService {
       select: { images: true },
     });
 
-    return { images: (property?.images as string[]) ?? [] };
+    const images = (property?.images as string[]) ?? [];
+    return { images: images.map((img) => this.files.signPublicUrlIfApplicable(img) ?? img) };
   }
 
   // ── Comparables ─────────────────────────────────────────────────────────
@@ -3174,9 +3181,19 @@ export class PassportService {
       { kind: 'sharelink', manifestIds },
     );
 
+    // Anonymous share-link viewer — sign any property-images URLs before
+    // they leave the API (security retest finding S9); nothing else on
+    // the property row carries a storage URL.
+    const sharedProperty = { ...(passport.property as any), isLeasehold };
+    if (Array.isArray(sharedProperty.images)) {
+      sharedProperty.images = sharedProperty.images.map(
+        (img: string) => this.files.signPublicUrlIfApplicable(img) ?? img,
+      );
+    }
+
     return {
       passport: { id: passport.id, addressLine1: passport.addressLine1, postcode: passport.postcode },
-      property: { ...(passport.property as any), isLeasehold },
+      property: sharedProperty,
       expiresAt: link.expiresAt,
       sections: visibleSections.map((s) => {
         const tpl = stMap.get(s.key);

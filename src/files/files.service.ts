@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { deriveHmacKey } from '../common/key-derivation';
 import { isWithinCollaboratorScope } from '../common/collaborator-scope';
+import { publicBucketAndFileFrom } from '../common/storage';
 
 /**
  * HMAC-signed URLs for sensitive file delivery.
@@ -31,6 +32,11 @@ import { isWithinCollaboratorScope } from '../common/collaborator-scope';
  */
 
 const SIG_TTL_SECONDS_DEFAULT = 60 * 60; // 1 hour
+// Public-bucket links are shown in search results/listing pages a visitor
+// may sit on for a while (and some pages cache the response) — longer
+// than the private-file default, but still bounded so a leaked link
+// doesn't work forever.
+const PUBLIC_SIG_TTL_DEFAULT = 24 * 60 * 60; // 24 hours
 
 @Injectable()
 export class FilesService {
@@ -108,6 +114,80 @@ export class FilesService {
     return createHmac('sha256', this.secret())
       .update(`${userId}|${path}|${exp}`)
       .digest('hex');
+  }
+
+  /**
+   * Public-bucket (property-images, job-photos) signed URLs — security
+   * retest finding S9. These have no owner to check a signature against
+   * (that's the whole reason they're public — anonymous property search/
+   * job-listing browsing), so unlike buildSignedUrl above there's no
+   * userId in the signature and no DB ownership check on verify. What
+   * this buys over a bare permanent public URL: every link expires and
+   * rotates, so a stale/leaked link eventually stops working, and the
+   * exact set of currently-valid file paths can never be enumerated or
+   * guessed from the signature alone — only this server can mint one.
+   */
+  private publicSecret(): Buffer {
+    return deriveHmacKey('public-files-signed-url');
+  }
+
+  private computePublicSig(path: string, exp: number): string {
+    return createHmac('sha256', this.publicSecret())
+      .update(`${path}|${exp}`)
+      .digest('hex');
+  }
+
+  buildPublicSignedUrl(bucket: string, filename: string, ttlSec = PUBLIC_SIG_TTL_DEFAULT): string {
+    const path = `${bucket}/${filename}`;
+    const exp = Math.floor(Date.now() / 1000) + ttlSec;
+    const sig = this.computePublicSig(path, exp);
+    const params = new URLSearchParams({ exp: String(exp), sig });
+    return `/uploads/${path}?${params.toString()}`;
+  }
+
+  verifyPublicSignature(path: string, sig: string, exp: string): void {
+    if (!path || !sig || !exp) throw new Error('Missing signed URL parameters');
+    const expSec = Number(exp);
+    if (!Number.isFinite(expSec) || expSec < Math.floor(Date.now() / 1000)) {
+      throw new Error('Signed URL has expired');
+    }
+    const expected = this.computePublicSig(path, expSec);
+    const a = Buffer.from(sig, 'hex');
+    const b = Buffer.from(expected, 'hex');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new Error('Invalid signature');
+    }
+  }
+
+  /**
+   * Re-sign a stored public-bucket URL for an outbound API response —
+   * accepts any form it might be stored/received in (bare relative,
+   * absolute with any host, already carrying a previous signature) and
+   * returns a freshly signed, short-lived replacement. Anything that
+   * isn't a PUBLIC_BUCKETS path (a private bucket's path, or an
+   * unrelated external URL) is returned completely unchanged.
+   */
+  signPublicUrlIfApplicable(
+    url: string | null | undefined,
+    ttlSec?: number,
+  ): string | null | undefined {
+    if (!url) return url;
+    const parsed = publicBucketAndFileFrom(url);
+    if (!parsed) return url;
+    return this.buildPublicSignedUrl(parsed.bucket, parsed.filename, ttlSec);
+  }
+
+  /**
+   * Strip any signature/host a client's own copy of a public-bucket URL
+   * might carry back down to the bare canonical '/uploads/<bucket>/<file>'
+   * form, so a client that round-trips a signed URL we handed it (e.g.
+   * reordering a property-image gallery) can never persist an expiring
+   * value into the database. Non-public-bucket input passes through
+   * unchanged.
+   */
+  canonicalizePublicUrl(url: string): string {
+    const parsed = publicBucketAndFileFrom(url);
+    return parsed ? `/uploads/${parsed.bucket}/${parsed.filename}` : url;
   }
 
   /**

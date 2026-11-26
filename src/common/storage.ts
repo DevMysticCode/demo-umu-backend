@@ -426,31 +426,46 @@ export function storedFilename(file: any): string {
 }
 
 /**
- * Build the URL we hand back to clients.
+ * Build the URL we hand back to clients: always the bare relative form
+ * '/uploads/<bucket>/<file>', in every storage mode, for every bucket.
  *
- *   Azure + public bucket → 'https://<account>.blob.core.windows.net/<container>/<bucket>/<file>'
- *   S3 + public bucket    → 'https://<bucket>.s3.<region>.amazonaws.com/<bucket>/<file>'
- *   Private bucket (any mode) → '/uploads/<bucket>/<file>' (still relative; FilesService
- *                          wraps it in a signed /files/... URL before sending out)
- *   disk mode             → '/uploads/<bucket>/<file>' (legacy behaviour)
- *
- * The relative form for private files is intentional — the existing
- * HMAC layer in FilesService rebuilds the signed URL from this path,
- * and the storage swap shouldn't ripple through that contract.
+ * Public buckets (property-images, job-photos) used to resolve straight
+ * to a permanent, unsigned cloud URL (S3/Azure) or an unsigned static
+ * mount (disk) — closing that gap (security retest finding S9) means
+ * every read of a public-bucket file now also goes through a signed,
+ * expiring URL (FilesService.buildPublicSignedUrl / PublicUploadsController),
+ * same as private buckets already did via FilesService.buildSignedUrl.
+ * This function only ever returns the bare path that gets wrapped later;
+ * see FilesService.signPublicUrlIfApplicable for where public buckets get
+ * their signature attached before leaving the API.
  */
 export function publicUrlFor(bucket: string, filename: string): string {
-  if (isAzureMode && PUBLIC_BUCKETS.has(bucket) && !isAzurePublicViaApi) {
-    return `${azureContainer(bucket).url}/${bucket}/${filename}`;
-  }
-  // isAzurePublicViaApi: public buckets live in the private container
-  // (see azureContainer above) and are fronted by our own API instead
-  // of a bare container URL — falls through to the relative
-  // `/uploads/<bucket>/<file>` form at the bottom of this function,
-  // same shape disk mode uses, which PublicUploadsController serves.
-  if (isS3Mode && PUBLIC_BUCKETS.has(bucket)) {
-    return `https://${s3Bucket}.s3.${s3Region}.amazonaws.com/${bucket}/${filename}`;
-  }
   return `/uploads/${bucket}/${filename}`;
+}
+
+/**
+ * Resolve ANY form a stored public-bucket URL might be in — bare
+ * relative, absolute with any host, or already carrying a previous
+ * signature's query string — back to its canonical `{ bucket, filename }`
+ * pair, or null if it isn't a PUBLIC_BUCKETS path at all. Used both to
+ * sign a stored path for an outbound response and to strip a client's
+ * previously-signed URL back down to the bare form before persisting it
+ * (see PassportService.updatePropertyImages) — otherwise a client that
+ * round-trips a signed URL it was given (e.g. reordering a gallery) would
+ * save an expiring value straight into the database.
+ */
+export function publicBucketAndFileFrom(
+  url: string | null | undefined,
+): { bucket: string; filename: string } | null {
+  if (!url) return null;
+  const withoutQuery = url.split('?')[0];
+  const path = uploadsPathFrom(withoutQuery);
+  if (!path) return null;
+  const m = path.match(/^\/uploads\/([^/]+)\/(.+)$/);
+  if (!m) return null;
+  const [, bucket, filename] = m;
+  if (!PUBLIC_BUCKETS.has(bucket)) return null;
+  return { bucket, filename };
 }
 
 /**

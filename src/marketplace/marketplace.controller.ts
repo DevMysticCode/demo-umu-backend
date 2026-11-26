@@ -25,6 +25,7 @@ import { JwtAuthGuard } from '../auth/jwt.guard';
 // many distinct offer/job IDs.
 const ESCROW_THROTTLE = { default: { limit: 10, ttl: 60_000 } };
 import { createUploadStorage, publicUrlFor, IMAGE_MIME_TYPES } from '../common/storage';
+import { FilesService } from '../files/files.service';
 import { MarketplaceService } from './marketplace.service';
 import { MarketplaceMessagesService } from './messages.service';
 import { EscrowService } from './escrow.service';
@@ -99,6 +100,7 @@ export class MarketplaceController {
     private escrow: EscrowService,
     private reviews: ReviewsService,
     private jwtService: JwtService, // optional auth on job detail - see getJob()
+    private files: FilesService,
   ) {}
 
   // Decode the bearer token if present, but don't reject anonymous calls.
@@ -204,7 +206,10 @@ export class MarketplaceController {
         'Upload missing or unsupported file type (allowed: jpg, png, webp, heic)',
       );
     }
-    return { url: publicUrlFor('job-photos', file.filename) };
+    // Signed immediately so the wizard's own preview works — the
+    // listing is persisted from the bare canonical path regardless of
+    // what gets echoed back here (MarketplaceService.createJob).
+    return { url: this.files.signPublicUrlIfApplicable(publicUrlFor('job-photos', file.filename)) };
   }
 
   // Contract/dispute evidence photos — separate from the job-listing
