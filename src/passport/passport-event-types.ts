@@ -41,6 +41,7 @@ export const PassportEventType = {
   COLLABORATOR_REMOVED: 'COLLABORATOR_REMOVED',
   COLLABORATOR_SCOPE_CHANGED: 'COLLABORATOR_SCOPE_CHANGED',
   SHARE_LINK_CREATED: 'SHARE_LINK_CREATED',
+  SHARE_LINK_REVOKED: 'SHARE_LINK_REVOKED',
   BUYER_ACCESS_GRANTED: 'BUYER_ACCESS_GRANTED',
 
   // Resolution pathways (client handoff, 2026-09-29) — see PathwayService.
@@ -98,6 +99,7 @@ const CATEGORY_BY_EVENT_TYPE: Record<string, HistoryCategoryValue> = {
   [PassportEventType.COLLABORATOR_REMOVED]: HistoryCategory.ACCESS,
   [PassportEventType.COLLABORATOR_SCOPE_CHANGED]: HistoryCategory.ACCESS,
   [PassportEventType.SHARE_LINK_CREATED]: HistoryCategory.ACCESS,
+  [PassportEventType.SHARE_LINK_REVOKED]: HistoryCategory.ACCESS,
   [PassportEventType.BUYER_ACCESS_GRANTED]: HistoryCategory.ACCESS,
   [PassportEventType.PASSPORT_PUBLISHED]: HistoryCategory.ACCESS,
   [PassportEventType.PASSPORT_UNPUBLISHED]: HistoryCategory.ACCESS,

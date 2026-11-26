@@ -151,24 +151,37 @@ describe('getSharedPassport (share-link resolve)', () => {
     );
   });
 
-  it('auto-deletes an expired link and throws 403', async () => {
+  it('rejects an expired link with 403 without deleting it (keeps the audit trail — finding P3)', async () => {
     const { svc, prismaStub } = makeService();
     const past = new Date(Date.now() - 60 * 1000);
     prismaStub.sharedPassportLink.findUnique.mockResolvedValue({
       token: 'expired-token',
       passportId: 'p1',
       expiresAt: past,
+      revokedAt: null,
       passport: { id: 'p1' },
     });
 
     await expect(svc.getSharedPassport('expired-token')).rejects.toThrow(
       ForbiddenException,
     );
-    // CRITICAL: expired links are scrubbed from the DB so a leaked
-    // expired URL can't be revived by anyone.
-    expect(prismaStub.sharedPassportLink.delete).toHaveBeenCalledWith({
-      where: { token: 'expired-token' },
+    expect(prismaStub.sharedPassportLink.delete).not.toHaveBeenCalled();
+  });
+
+  it('rejects a revoked link with 403', async () => {
+    const { svc, prismaStub } = makeService();
+    prismaStub.sharedPassportLink.findUnique.mockResolvedValue({
+      token: 'revoked-token',
+      passportId: 'p1',
+      expiresAt: new Date(Date.now() + 60_000),
+      revokedAt: new Date(Date.now() - 1000),
+      passport: { id: 'p1' },
     });
+
+    await expect(svc.getSharedPassport('revoked-token')).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(prismaStub.sharedPassportLink.delete).not.toHaveBeenCalled();
   });
 
   it('throws NotFoundException when the link is valid but the passport is gone', async () => {

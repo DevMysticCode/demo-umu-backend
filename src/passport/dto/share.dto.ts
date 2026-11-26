@@ -1,4 +1,4 @@
-import { IsArray, IsIn, IsOptional, IsString } from 'class-validator';
+import { IsArray, IsEmail, IsIn, IsOptional, IsString } from 'class-validator';
 import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
 
 // Fixed menu of share-link lifetimes — security/launch review finding
@@ -32,6 +32,13 @@ export class CreateShareLinkDto {
   @IsOptional()
   @IsIn(SHARE_LINK_DURATION_HOURS)
   durationHours?: ShareLinkDurationHours;
+
+  @ApiPropertyOptional({
+    description: 'Who this link is being sent to, for the owner\'s own audit trail (security retest finding P3). Purely informational — does not gate who can open the link, since it\'s still a bearer token.',
+  })
+  @IsOptional()
+  @IsEmail()
+  recipientEmail?: string;
 }
 
 export class SharePassportWithBuyerDto {

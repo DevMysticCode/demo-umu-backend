@@ -1419,6 +1419,7 @@ export class PassportController {
         scope: { type: 'string', enum: ['buyer', 'tenant'], description: 'Who the share link is intended for, used to filter which sections/documents are visible through it.' },
         documentIds: { type: 'array', items: { type: 'string' }, description: 'IDs of specific documents to include in the link\'s snapshotted manifest. Omit to include all documents visible at the chosen scope.' },
         durationHours: { type: 'number', enum: SHARE_LINK_DURATION_HOURS as unknown as number[], default: 3, description: 'How long the link stays valid for - must be one of the listed choices. Defaults to 3 hours if omitted.' },
+        recipientEmail: { type: 'string', description: 'Who this link is being sent to, recorded for the owner\'s own audit trail. Does not gate access.' },
       },
     },
   })
@@ -1445,13 +1446,32 @@ export class PassportController {
       body?.documentIds,
       origin,
       body?.durationHours,
+      body?.recipientEmail,
     );
+  }
+
+  @Post(':id/share/:token/revoke')
+  @ApiBearerAuth('access-token')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Revoke a share link before its natural expiry',
+    description: 'Owner-only. Marks the link revoked rather than deleting it, so it remains in the owner\'s audit trail.',
+  })
+  @ApiParam({ name: 'id', description: 'Passport ID' })
+  @ApiParam({ name: 'token', description: 'Share link token to revoke' })
+  @ApiResponse({ status: 403, description: 'Only the passport owner can revoke a share link.' })
+  async revokeShareLink(
+    @Param('id') passportId: string,
+    @Param('token') token: string,
+    @Request() req: any,
+  ) {
+    return this.passportService.revokeShareLink(passportId, req.user.id, token);
   }
 
   @Get('shared/:token')
   @ApiOperation({
     summary: 'Resolve a shared passport link (public)',
-    description: 'No authentication required — resolves a share token to the passport\'s shared content. Expired tokens are deleted and rejected with 403.',
+    description: 'No authentication required — resolves a share token to the passport\'s shared content. Expired or revoked tokens are rejected with 403 but kept in the audit trail, not deleted.',
   })
   @ApiParam({ name: 'token', description: 'Share link token' })
   @ApiResponse({

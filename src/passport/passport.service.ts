@@ -1299,6 +1299,14 @@ export class PassportService {
     }));
   }
 
+  // A "specific_date" grant (Add Collaborator "access duration", client
+  // handoff 2 Oct 2026) stops counting as access once expiresAt has
+  // passed — fixed per security retest finding P4 (expiresAt was stored
+  // and shown in the UI but never actually checked here).
+  private isCollaboratorAccessExpired(collaborator: { expiresAt: Date | null }): boolean {
+    return !!collaborator.expiresAt && collaborator.expiresAt.getTime() <= Date.now();
+  }
+
   // Check if user has access to passport (owner or collaborator)
   async checkUserAccess(passportId: string, userId: string): Promise<boolean> {
     const passport = await this.prisma.passport.findUnique({
@@ -1314,8 +1322,10 @@ export class PassportService {
       return false;
     }
 
-    // User has access if they are the owner or a collaborator
-    return passport.ownerId === userId || passport.collaborators.length > 0;
+    if (passport.ownerId === userId) return true;
+
+    const collaborator = passport.collaborators[0];
+    return !!collaborator && !this.isCollaboratorAccessExpired(collaborator);
   }
 
   // Read access is checkUserAccess() above; this is the write-side check
@@ -1340,7 +1350,9 @@ export class PassportService {
     if (passport.ownerId === userId) return { allowed: true, isOwner: true };
 
     const collaborator = passport.collaborators[0];
-    if (!collaborator) return { allowed: false, isOwner: false };
+    if (!collaborator || this.isCollaboratorAccessExpired(collaborator)) {
+      return { allowed: false, isOwner: false };
+    }
 
     const permission = collaborator.permission ?? 'view';
     if (permission === 'view') return { allowed: false, isOwner: false };
@@ -2952,6 +2964,7 @@ export class PassportService {
     documentIds?: string[],
     requestOrigin?: string | null,
     durationHours?: ShareLinkDurationHours,
+    recipientEmail?: string,
   ) {
     const passport = await this.prisma.passport.findUnique({ where: { id: passportId } });
     if (!passport) throw new NotFoundException('Passport not found');
@@ -2983,7 +2996,20 @@ export class PassportService {
     const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000);
 
     const link = await this.prisma.sharedPassportLink.create({
-      data: { passportId, token, expiresAt, scope },
+      data: { passportId, token, expiresAt, scope, recipientEmail: recipientEmail ?? null },
+    });
+
+    await this.events.logEvent({
+      passportId,
+      eventType: PassportEventType.SHARE_LINK_CREATED,
+      actorType: 'OWNER',
+      actorId: userId,
+      entityType: 'ACCESS_GRANT',
+      entityId: link.id,
+      sectionId: null,
+      sourceType: 'OWNER_INPUT',
+      visibilityClass: 'OWNER_ONLY',
+      metadata: { scope, expiresAt, recipientEmail: recipientEmail ?? null },
     });
 
     // documentIds - the owner's confirmed selection from the "Review your
@@ -3028,14 +3054,52 @@ export class PassportService {
     return { token, url, expiresAt, scope };
   }
 
+  // Owner-only revoke (security retest finding P3 — no way to cut off a
+  // share link before its natural expiry existed previously). Marks the
+  // row revoked rather than deleting it, so it stays in the audit trail.
+  async revokeShareLink(passportId: string, userId: string, token: string) {
+    const link = await this.prisma.sharedPassportLink.findUnique({ where: { token } });
+    if (!link || link.passportId !== passportId) {
+      throw new NotFoundException('Share link not found');
+    }
+    const passport = await this.prisma.passport.findUnique({ where: { id: passportId } });
+    if (!passport || passport.ownerId !== userId) {
+      throw new ForbiddenException('Only the passport owner can revoke a share link');
+    }
+    if (link.revokedAt) return { message: 'Share link already revoked' };
+
+    await this.prisma.sharedPassportLink.update({
+      where: { token },
+      data: { revokedAt: new Date() },
+    });
+
+    await this.events.logEvent({
+      passportId,
+      eventType: PassportEventType.SHARE_LINK_REVOKED,
+      actorType: 'OWNER',
+      actorId: userId,
+      entityType: 'ACCESS_GRANT',
+      entityId: link.id,
+      sectionId: null,
+      sourceType: 'OWNER_INPUT',
+      visibilityClass: 'OWNER_ONLY',
+      metadata: { recipientEmail: link.recipientEmail ?? null },
+    });
+
+    return { message: 'Share link revoked' };
+  }
+
   async getSharedPassport(token: string) {
     const link = await this.prisma.sharedPassportLink.findUnique({
       where: { token },
       include: { passport: true },
     });
     if (!link) throw new NotFoundException('Share link not found');
+    // Previously deleted the row here on expiry, which destroyed the very
+    // access history the owner's audit trail needs (security retest
+    // finding P3) — an expired/revoked link is now kept, just rejected.
+    if (link.revokedAt) throw new ForbiddenException('This share link has been revoked');
     if (link.expiresAt < new Date()) {
-      await this.prisma.sharedPassportLink.delete({ where: { token } });
       throw new ForbiddenException('This share link has expired');
     }
 

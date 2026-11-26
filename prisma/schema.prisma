@@ -677,7 +677,12 @@ model PassportCollaborator {
   // to all its tasks (today's behaviour, and every row created before this
   // field existed). Irrelevant when sectionKeys is null (whole-passport access).
   taskKeys     Json?
-  historyAccess Boolean @default(true)
+  // Restricted by default (fixed per security retest finding P4) — a
+  // collaborator must be explicitly granted history access, not opted out
+  // of it. Rows created before this default changed keep whatever value
+  // they already have; this only affects new collaborator inserts that
+  // don't pass historyAccess explicitly.
+  historyAccess Boolean @default(false)
   // Added for the Add Collaborator feature (client handoff, 2 Oct 2026):
   // "view" (read-only, today's implicit default — preserved for every row
   // created before this field existed), "view_add" (can add new
@@ -715,7 +720,8 @@ model PassportCollaboratorInvite {
   role            String?
   sectionKeys     Json?
   taskKeys        Json? // same shape/meaning as PassportCollaborator.taskKeys, carried over on accept
-  historyAccess   Boolean   @default(true)
+  // Restricted by default — see the matching field on PassportCollaborator.
+  historyAccess   Boolean   @default(false)
   permission      String?   @default("view")
   accessDuration  String?   @default("until_removed")
   expiresAt       DateTime?
@@ -1890,6 +1896,15 @@ model SharedPassportLink {
   scope                String                  @default("buyer")
   expiresAt            DateTime
   createdAt            DateTime                @default(now())
+  // Audit-trail completeness (security retest finding P3): who the owner
+  // says this was sent to (informational only — the token itself is a
+  // bearer credential regardless of this field), and an explicit revoke
+  // that doesn't destroy the row the way the old expiry-triggered delete
+  // did. A link is "live" when revokedAt is null AND expiresAt is in the
+  // future; expired/revoked rows are kept, not deleted, so this table
+  // itself IS the access history the client asked for.
+  recipientEmail       String?
+  revokedAt            DateTime?
   passport             Passport                @relation(fields: [passportId], references: [id], onDelete: Cascade)
   shareManifestEntries ShareManifestDocument[]
 
