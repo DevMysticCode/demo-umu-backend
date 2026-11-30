@@ -4876,9 +4876,12 @@ export class PropertyService {
     // been the working path. We try the path-based form first because
     // it's more explicit about scoping to a single cert; fall back to
     // the query-string filter form if that 404s.
+    // Both were missing the /api prefix the 2026 Q3 migration added to
+    // every other endpoint here (/api/domestic/search, /api/certificate)
+    // - launch-blocker found 2026-11-30, 404ing against the new host.
     const urls = [
-      `${EPC_API_BASE}/domestic/certificate/${encodeURIComponent(lmkKey)}/recommendations`,
-      `${EPC_API_BASE}/domestic/recommendations?lmk-key=${encodeURIComponent(lmkKey)}`,
+      `${EPC_API_BASE}/api/domestic/certificate/${encodeURIComponent(lmkKey)}/recommendations`,
+      `${EPC_API_BASE}/api/domestic/recommendations?lmk-key=${encodeURIComponent(lmkKey)}`,
     ];
 
     for (const url of urls) {
@@ -5621,6 +5624,61 @@ export class PropertyService {
     return match?.[1] || v;
   }
 
+  // HMLR's OOV address subject needs buildingNumber/buildingName and
+  // streetName as SEPARATE fields - sending the whole address line as
+  // streetName with the number fields left empty is rejected as
+  // "Insufficient address details" even though postcode is present,
+  // because neither "house name or number" requirement is satisfied
+  // (launch-blocker, 2026-11-30: every claim was failing this way).
+  // Best-effort regex split since OS Places (which would otherwise hand
+  // us BUILDING_NUMBER/BUILDING_NAME/THOROUGHFARE_NAME directly) is
+  // currently returning 403 - see requestPropertyOwnershipVerification's
+  // caller-facing error for that.
+  private splitAddressForHmlr(addressLine1: string | null | undefined): {
+    buildingNumber?: string;
+    buildingName?: string;
+    streetName: string;
+  } {
+    const v = (addressLine1 || '').trim();
+    if (!v) return { streetName: '' };
+
+    // "Flat 2, 9 Woodfield Road" / "The Old Mill, Woodfield Road" - a
+    // comma separates a flat/house-name descriptor from the number+
+    // street part that follows it.
+    const commaIdx = v.lastIndexOf(',');
+    let descriptor: string | undefined;
+    let rest = v;
+    if (commaIdx !== -1) {
+      descriptor = v.slice(0, commaIdx).trim() || undefined;
+      rest = v.slice(commaIdx + 1).trim();
+    }
+
+    // Leading house number, optionally with a letter suffix or a range
+    // (9, 9A, 9-11, 9A-11B) - must sit directly against the number, same
+    // reasoning as extractStreetName's suffix handling above: a bare
+    // \s* before an optional letter would otherwise eat the street
+    // name's first letter whenever the number is followed by a plain
+    // space ("9 Woodfield Road" -> "9" + "" + "oodfield Road").
+    const numberMatch = rest.match(/^(\d+[a-zA-Z]?(?:-\d+[a-zA-Z]?)?)\s+(.+)$/);
+    if (numberMatch) {
+      return {
+        buildingNumber: numberMatch[1],
+        buildingName: descriptor,
+        streetName: numberMatch[2].trim(),
+      };
+    }
+
+    // No leading number - either "rest" IS the street (we already split
+    // a house-name descriptor off via the comma) or, with no comma
+    // either, this is a named house with no number at all. We can't
+    // invent a street name that isn't in the data, so this one case is
+    // left as a known gap rather than guessing wrong.
+    if (descriptor) {
+      return { buildingName: descriptor, streetName: rest };
+    }
+    return { buildingName: rest, streetName: '' };
+  }
+
   // ── KYC / ownership verification ───────────────────────────────────────────
 
   /**
@@ -6071,7 +6129,16 @@ export class PropertyService {
   async verifyOwnershipWithLandRegistry(
     propertyId: string,
     userId: string,
-    opts?: { messageId?: string },
+    opts?: {
+      messageId?: string;
+      forenameOverride?: string;
+      surnameOverride?: string;
+      buildingNumberOverride?: string;
+      buildingNameOverride?: string;
+      streetNameOverride?: string;
+      cityNameOverride?: string;
+      postcodeOverride?: string;
+    },
   ) {
     const [user, property] = await Promise.all([
       this.prisma.user.findUnique({ where: { id: userId } }),
@@ -6201,15 +6268,24 @@ export class PropertyService {
       );
     }
 
+    // A rejected check can be retried with corrected details instead of
+    // blindly resending the same (possibly wrong) address/name - see
+    // LandRegistryCheckDto. Each override falls back to the parsed/
+    // stored value when the caller didn't supply one.
+    const splitAddress = this.splitAddressForHmlr(property.addressLine1);
     const subject = property.titleNumber
       ? { titleNumber: property.titleNumber }
       : {
           address: {
-            buildingName: undefined,
-            buildingNumber: undefined,
-            streetName: property.addressLine1 ?? undefined,
-            cityName: property.city ?? undefined,
-            postcode: property.postcode ?? undefined,
+            buildingName: opts?.buildingNameOverride ?? splitAddress.buildingName,
+            buildingNumber: opts?.buildingNumberOverride ?? splitAddress.buildingNumber,
+            streetName: opts?.streetNameOverride ?? (splitAddress.streetName || undefined),
+            // post town, with addressLine2/county as fallbacks so this
+            // is as close to "always filled" as the data on hand allows
+            cityName:
+              opts?.cityNameOverride ??
+              (property.city ?? property.addressLine2 ?? property.county ?? undefined),
+            postcode: opts?.postcodeOverride ?? (property.postcode ?? undefined),
           },
         };
 
@@ -6228,8 +6304,8 @@ export class PropertyService {
     try {
       result = await this.landRegistry.verifyOwnership({
         reference: `UMU-${propertyId.slice(0, 8)}-${userId.slice(0, 8)}`,
-        forename: user.firstName,
-        surname: user.lastName,
+        forename: opts?.forenameOverride ?? user.firstName,
+        surname: opts?.surnameOverride ?? user.lastName,
         subject,
         options: { continueIfOutOfHours: true },
         messageId,

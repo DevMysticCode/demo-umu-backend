@@ -31,6 +31,46 @@ export class LandRegistryCheckDto {
   @IsOptional()
   @IsString()
   messageId?: string;
+
+  // Launch-blocker fix (2026-11-30): a rejected check used to be retried
+  // with the exact same (often wrong) address/name - these let the
+  // frontend show an editable form after a rejection instead of blindly
+  // resending the same request. Optional and only used for THIS one
+  // HMLR call - none of these overwrite the stored Property/User rows.
+  @ApiPropertyOptional({ description: "Overrides the forename sent to HMLR for this one check, without changing the user's stored profile." })
+  @IsOptional()
+  @IsString()
+  forenameOverride?: string;
+
+  @ApiPropertyOptional({ description: "Overrides the surname sent to HMLR for this one check, without changing the user's stored profile." })
+  @IsOptional()
+  @IsString()
+  surnameOverride?: string;
+
+  @ApiPropertyOptional({ description: 'Overrides the building number sent to HMLR for this one check (e.g. "9", "9A", "9-11").' })
+  @IsOptional()
+  @IsString()
+  buildingNumberOverride?: string;
+
+  @ApiPropertyOptional({ description: 'Overrides the building/house name sent to HMLR for this one check (e.g. "Rose Cottage", "Flat 2").' })
+  @IsOptional()
+  @IsString()
+  buildingNameOverride?: string;
+
+  @ApiPropertyOptional({ description: 'Overrides the street name sent to HMLR for this one check.' })
+  @IsOptional()
+  @IsString()
+  streetNameOverride?: string;
+
+  @ApiPropertyOptional({ description: 'Overrides the post town sent to HMLR for this one check.' })
+  @IsOptional()
+  @IsString()
+  cityNameOverride?: string;
+
+  @ApiPropertyOptional({ description: 'Overrides the postcode sent to HMLR for this one check.' })
+  @IsOptional()
+  @IsString()
+  postcodeOverride?: string;
 }
 
 export class LogSearchDto {

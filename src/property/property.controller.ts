@@ -319,7 +319,16 @@ export class PropertyController {
     return this.propertyService.verifyOwnershipWithLandRegistry(
       id,
       req.user.id,
-      { messageId: body?.messageId },
+      {
+        messageId: body?.messageId,
+        forenameOverride: body?.forenameOverride,
+        surnameOverride: body?.surnameOverride,
+        buildingNumberOverride: body?.buildingNumberOverride,
+        buildingNameOverride: body?.buildingNameOverride,
+        streetNameOverride: body?.streetNameOverride,
+        cityNameOverride: body?.cityNameOverride,
+        postcodeOverride: body?.postcodeOverride,
+      },
     );
   }
 
