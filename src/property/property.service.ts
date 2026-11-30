@@ -332,6 +332,43 @@ function mapEpcRecommendationRow(row: any): EpcRecommendation | null {
   };
 }
 
+// IMPROVEMENT_TYPE_LABELS intentionally left empty: no reliable public
+// mapping of RdSAP 10's improvement_type codes (e.g. "W1", "U") to plain-
+// English text could be confirmed (checked the RdSAP 10 spec / Table 21
+// references turned up by search, none gave the exact code list this API
+// uses) - inventing labels for a real user-facing feature risked shipping
+// wrong advice. Falls back to an honest, generic "Energy improvement"
+// label with the raw code shown, rather than a plausible-looking guess.
+const IMPROVEMENT_TYPE_LABELS: Record<string, string> = {};
+
+/** Map one row of the NEW API's embedded `suggested_improvements` (on the
+ * certificate response) → our canonical shape. Unlike the old
+ * opendatacommunities recommendations endpoint this API replaced, these
+ * rows carry no plain-English title/description at all - only coded
+ * fields (improvement_type, improvement_details.improvement_number). */
+function mapSuggestedImprovementRow(row: any): EpcRecommendation | null {
+  if (!row) return null;
+  const code = String(row.improvement_type ?? '').trim();
+  const number = row.improvement_details?.improvement_number;
+  if (!code && number == null) return null;
+  const label = (code && IMPROVEMENT_TYPE_LABELS[code]) || null;
+  const title = label ?? `Energy improvement${code ? ` (${code})` : ''}`;
+  const savingValue = row.typical_saving?.value;
+  return {
+    id: String(row.sequence ?? number ?? code ?? `rec-${Math.abs(hashCode(JSON.stringify(row)))}`),
+    title,
+    description:
+      number != null
+        ? `Improvement measure #${number}${code ? ` (type ${code})` : ''}`
+        : null,
+    costRange: String(row.indicative_cost ?? '').trim() || null,
+    typicalSaving: typeof savingValue === 'number' ? savingValue : parseIntOrNull(savingValue),
+    resultingSap: parseIntOrNull(row.energy_performance_rating),
+    resultingEnvRating: parseIntOrNull(row.environmental_impact_rating),
+    improvementType: code || null,
+  };
+}
+
 function hashCode(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) {
@@ -4871,60 +4908,45 @@ export class PropertyService {
   ): Promise<EpcRecommendation[]> {
     if (!lmkKey) return [];
 
-    // Try TWO URL shapes — opendatacommunities exposes both, but at
-    // different points in their API life-cycle one or the other has
-    // been the working path. We try the path-based form first because
-    // it's more explicit about scoping to a single cert; fall back to
-    // the query-string filter form if that 404s.
-    // Both were missing the /api prefix the 2026 Q3 migration added to
-    // every other endpoint here (/api/domestic/search, /api/certificate)
-    // - launch-blocker found 2026-11-30, 404ing against the new host.
-    const urls = [
-      `${EPC_API_BASE}/api/domestic/certificate/${encodeURIComponent(lmkKey)}/recommendations`,
-      `${EPC_API_BASE}/api/domestic/recommendations?lmk-key=${encodeURIComponent(lmkKey)}`,
-    ];
-
-    for (const url of urls) {
-      try {
-        const res = await fetch(url, {
-          headers: {
-            Authorization: epcAuthHeader(),
-            Accept: 'application/json',
-          },
-        });
-        if (!res.ok) {
-          console.log(
-            `[EPC][recs] HTTP ${res.status} for ${url}: ${await res.text().catch(() => '')}`,
-          );
-          continue;
-        }
-        const data = await res.json();
-        const rows: any[] = Array.isArray(data?.rows)
-          ? data.rows
-          : Array.isArray(data)
-            ? data
-            : [];
-        const mapped = rows
-          .map((r) => mapEpcRecommendationRow(r))
-          .filter((r): r is EpcRecommendation => !!r);
+    // There is no standalone recommendations endpoint on the new API for
+    // domestic certificates at all - confirmed live (2026-11-30) against
+    // api.get-energy-performance-data.communities.gov.uk: every /recommend
+    // ations URL shape 404s (the /api prefix fix alone, tried first, was
+    // NOT sufficient - this isn't a path typo, the endpoint doesn't
+    // exist). The service's own guidance page confirms this: "For
+    // domestic EPC data, the recommendation reports are included in the
+    // EPCs" (get-energy-performance-data.communities.gov.uk/guidance/
+    // linking-certificates-to-recommendations). They're the
+    // `suggested_improvements` array on the certificate itself.
+    const url = `${EPC_API_BASE}/api/certificate?certificate_number=${encodeURIComponent(lmkKey)}`;
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Authorization: epcAuthHeader(),
+          Accept: 'application/json',
+        },
+      });
+      if (!res.ok) {
         console.log(
-          `[EPC][recs] ${url} → ${rows.length} raw rows → ${mapped.length} mapped recs`,
+          `[EPC][recs] HTTP ${res.status} for ${url}: ${await res.text().catch(() => '')}`,
         );
-        if (rows.length > 0 && mapped.length === 0) {
-          // Surface the first row's keys so we can see what shape EPC is
-          // returning when the mapper is filtering everything out.
-          console.log(
-            `[EPC][recs] First raw row keys: ${Object.keys(rows[0]).join(', ')}`,
-          );
-          console.log(`[EPC][recs] First raw row: ${JSON.stringify(rows[0])}`);
-        }
-        if (mapped.length > 0) return mapped;
-      } catch (err) {
-        console.error(`[EPC][recs] Fetch error for ${url}:`, err);
+        return [];
       }
+      const body = await res.json();
+      const rows: any[] = Array.isArray(body?.data?.suggested_improvements)
+        ? body.data.suggested_improvements
+        : [];
+      const mapped = rows
+        .map((r) => mapSuggestedImprovementRow(r))
+        .filter((r): r is EpcRecommendation => !!r);
+      console.log(
+        `[EPC][recs] ${url} → ${rows.length} suggested_improvements → ${mapped.length} mapped recs`,
+      );
+      return mapped;
+    } catch (err) {
+      console.error(`[EPC][recs] Fetch error for ${url}:`, err);
+      return [];
     }
-
-    return [];
   }
 
   /**
