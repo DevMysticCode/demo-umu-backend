@@ -292,20 +292,26 @@ export class PropertyController {
   @Post(':id/land-registry-check')
   @ApiBearerAuth('access-token')
   @UseGuards(JwtAuthGuard)
-  @ApiOperation({ summary: 'Run HM Land Registry ownership check', description: "Calls HM Land Registry's Online Owner Verification service for this property and user, persists the result on the OwnershipVerification row, and returns a verdict the frontend renders directly." })
+  // Each call is billed by HMLR and already capped at 3 attempts per
+  // property/user pair server-side (see verifyOwnershipWithLandRegistry) -
+  // this is just the per-minute floor against a buggy/malicious client
+  // hammering the endpoint before that cap even kicks in.
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Run HM Land Registry ownership check', description: "Calls HM Land Registry's Online Owner Verification service for this property and user, persists the result on the OwnershipVerification row, and returns a verdict the frontend renders directly. Requires a paid property claim and approved KYC - returns 403 otherwise. Capped at 3 real HMLR calls per property/user pair; further calls return ATTEMPTS_EXHAUSTED." })
   @ApiParam({ name: 'id', description: 'Property ID' })
   @ApiResponse({ status: 200, description: 'HM Land Registry verification verdict', schema: { type: 'object', properties: {
-    status: { type: 'string', enum: ['VERIFIED', 'ADDITIONAL_INFO_NEEDED', 'FAILED', 'IN_PROGRESS'] },
-    typeCode: { type: 'number', description: 'HMLR OOV TypeCode (30 = result, 20 = rejection, 10 = acknowledgement/queued)' },
+    status: { type: 'string', enum: ['VERIFIED', 'ADDITIONAL_INFO_NEEDED', 'FAILED', 'IN_PROGRESS', 'ATTEMPTS_EXHAUSTED'] },
+    typeCode: { type: 'number', nullable: true, description: 'HMLR OOV TypeCode (30 = result, 20 = rejection, 10 = acknowledgement/queued); absent when status is ATTEMPTS_EXHAUSTED' },
     matchResult: { type: 'string', nullable: true, enum: ['SINGLE_MATCH', 'MULTIPLE_MATCHES', 'NO_MATCHES'] },
     titleNumber: { type: 'string', nullable: true },
     ownership: { type: 'object', nullable: true, description: 'Raw HMLR ownership info for the top match - a direct passthrough of HM Land Registry\'s SOAP response, not independently typed anywhere in this codebase' },
     historical: { type: 'boolean' },
     rejection: { type: 'object', nullable: true, description: 'Present only on a TypeCode 20 rejection - raw HMLR passthrough, not independently typed' },
     acknowledgement: { type: 'object', nullable: true, description: 'Present only on a TypeCode 10 queued acknowledgement - raw HMLR passthrough, not independently typed' },
-    messageId: { type: 'string', description: 'HMLR message id, for pinning a specific test-stub scenario or audit trace' },
+    messageId: { type: 'string', nullable: true, description: 'HMLR message id, for pinning a specific test-stub scenario or audit trace' },
   } } })
   @ApiResponse({ status: 401, description: 'Missing or invalid access token.' })
+  @ApiResponse({ status: 403, description: 'No paid property claim, KYC not approved, or no verified identity name on file yet.' })
   async verifyOwnershipWithLandRegistry(
     @Param('id') id: string,
     @Request() req: any,

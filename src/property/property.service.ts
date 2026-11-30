@@ -17,6 +17,7 @@ import { Resend } from 'resend';
 import { buildStreetViewUrl, resolveStreetViewUrl, proxiedStreetViewUrl } from './street-view';
 import { escapeForEmail } from '../common/escape-html';
 import { BoundedCache } from '../common/cache-store';
+import { isKycVerified } from '../common/kyc';
 
 // ── EPC API helpers ──────────────────────────────────────────────────────────
 //
@@ -6172,12 +6173,63 @@ export class PropertyService {
       postcodeOverride?: string;
     },
   ) {
-    const [user, property] = await Promise.all([
+    const [user, property, existingOv] = await Promise.all([
       this.prisma.user.findUnique({ where: { id: userId } }),
       this.prisma.property.findUnique({ where: { id: propertyId } }),
+      this.prisma.ownershipVerification.findUnique({
+        where: { propertyId_userId: { propertyId, userId } },
+      }),
     ]);
     if (!user) throw new NotFoundException('User not found');
     if (!property) throw new NotFoundException('Property not found');
+
+    // ── GATE: paid claim + approved KYC, checked before anything else ──
+    // (pre-launch 2026-11-30, deployment-team request). Every HMLR OOV
+    // call is billed, so this must run before the bypass branch too, not
+    // just before the real call — otherwise an unpaid/unverified caller
+    // could still get a VERIFIED row via the bypass path. "Paid claim" =
+    // a Passport for this property, owned by this user, that's moved past
+    // PENDING_PAYMENT (see PassportStatus - sections aren't seeded and the
+    // claim isn't considered paid until then).
+    const paidPassport = await this.prisma.passport.findFirst({
+      where: { propertyId, ownerId: userId, status: { not: 'PENDING_PAYMENT' } },
+      select: { id: true },
+    });
+    if (!paidPassport) {
+      throw new ForbiddenException(
+        'A paid property claim is required before running a Land Registry ownership check.',
+      );
+    }
+    if (!isKycVerified(user)) {
+      throw new ForbiddenException(
+        'Identity verification (KYC) must be approved before running a Land Registry ownership check.',
+      );
+    }
+
+    // ── ATTEMPT CAP ──────────────────────────────────────────────
+    // Each real HMLR OOV call is billed — cap at 3 per property/user pair.
+    // Doesn't count the demo/test-stub bypass path below, which never
+    // calls out to HMLR. Once exhausted, no further HMLR calls are made;
+    // the frontend shows a "contact support" state instead of the retry
+    // form (status persisted so a page refresh keeps showing it too).
+    const HMLR_MAX_ATTEMPTS = 3;
+    if ((existingOv?.landRegistryCallCount ?? 0) >= HMLR_MAX_ATTEMPTS) {
+      await this.prisma.ownershipVerification.update({
+        where: { propertyId_userId: { propertyId, userId } },
+        data: { status: 'ATTEMPTS_EXHAUSTED' },
+      });
+      return {
+        status: 'ATTEMPTS_EXHAUSTED' as const,
+        typeCode: undefined,
+        matchResult: undefined,
+        titleNumber: undefined,
+        ownership: undefined,
+        historical: false,
+        rejection: undefined,
+        acknowledgement: undefined,
+        messageId: existingOv?.landRegistryMessageId ?? undefined,
+      };
+    }
 
     // ── BETA BYPASS ─────────────────────────────────────────────
     // Until production HMLR Business Gateway credentials arrive
@@ -6288,10 +6340,19 @@ export class PropertyService {
     // Real-HMLR input guards — only checked when we're actually
     // calling out. The bypass path above doesn't need these
     // because it doesn't build an OOV request.
-    if (!user.firstName || !user.lastName) {
+    //
+    // No profile-name fallback (pre-launch 2026-11-30, deployment-team
+    // request): the name sent to HMLR must be the Persona-verified name,
+    // never the editable profile name - a missing kycVerifiedFirstName/
+    // Last means no HMLR call, full stop. In practice the KYC gate above
+    // already guarantees kycStatus === 'approved', and kyc.service.ts
+    // captures these fields the moment that happens - this only still
+    // fires for the handful of accounts approved before that field
+    // existed, who now need to redo ID verification once for it to land.
+    if (!user.kycVerifiedFirstName || !user.kycVerifiedLastName) {
       throw new BadRequestException(
-        'First name and surname are required on the user profile before ' +
-          'running a Land Registry ownership check.',
+        'A verified identity name is not available for this account yet. ' +
+          'Please contact support.',
       );
     }
     if (!property.postcode && !property.titleNumber) {
@@ -6346,16 +6407,24 @@ export class PropertyService {
     const messageId =
       opts?.messageId ?? (isTestStub ? 'eoov-fm-1' : undefined);
 
+    // Increment the billed-call counter BEFORE calling out - HMLR bills
+    // per call regardless of outcome (result or transport failure), so
+    // the count must go up even if the call below throws.
+    await this.prisma.ownershipVerification.upsert({
+      where: { propertyId_userId: { propertyId, userId } },
+      update: { landRegistryCallCount: { increment: 1 } },
+      create: { propertyId, userId, landRegistryCallCount: 1 },
+    });
+
     let result: VerifyOwnershipResult;
     try {
       result = await this.landRegistry.verifyOwnership({
         reference: `UMU-${propertyId.slice(0, 8)}-${userId.slice(0, 8)}`,
-        // The name Persona's ID check actually confirmed, falling back
-        // to the editable profile name only for users who were approved
-        // before this field existed (never for a per-request value -
-        // see the opts comment above).
-        forename: user.kycVerifiedFirstName ?? user.firstName,
-        surname: user.kycVerifiedLastName ?? user.lastName,
+        // The name Persona's ID check actually confirmed - never the
+        // editable profile name (see the opts comment above and the
+        // guard just above this call).
+        forename: user.kycVerifiedFirstName,
+        surname: user.kycVerifiedLastName,
         subject,
         options: { continueIfOutOfHours: true },
         messageId,

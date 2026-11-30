@@ -516,6 +516,12 @@ model OwnershipVerification {
   landRegistryMatchResult String? // SINGLE_MATCH | MULTIPLE_MATCHES | NO_MATCHES
   landRegistryRawResponse Json? // full parsed OVResult / OVRejection
   landRegistryCheckedAt   DateTime?
+  // Count of real (billed) HM Land Registry OOV calls made for this
+  // property/user pair. Does NOT include the demo/test-stub bypass path
+  // (see verifyOwnershipWithLandRegistry's BETA BYPASS branch), since that
+  // never calls out to HMLR. Capped client-side at 3 — see
+  // ATTEMPTS_EXHAUSTED on OwnershipVerificationStatus.
+  landRegistryCallCount   Int                         @default(0)
   // Snapshot of `user.kycStatus === 'approved'` taken the moment this claim
   // attempt called startVerification — i.e. BEFORE any fresh Persona flow
   // this attempt might trigger could complete. Read at owner-claim payment
@@ -1673,6 +1679,10 @@ enum OwnershipVerificationStatus {
   VERIFIED
   FAILED
   ADDITIONAL_INFO_NEEDED
+  // The 3-call HMLR attempt cap (see verifyOwnershipWithLandRegistry) has
+  // been hit for this property/user pair. No further HMLR calls are made;
+  // the frontend shows a "contact support" state instead of the retry form.
+  ATTEMPTS_EXHAUSTED
 }
 
 enum SectionStatus {
