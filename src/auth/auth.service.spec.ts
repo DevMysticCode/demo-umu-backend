@@ -47,8 +47,10 @@ function makeService() {
     },
     refreshToken: {
       create: jest.fn().mockResolvedValue(null),
-      updateMany: jest.fn().mockResolvedValue(null),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findFirst: jest.fn(),
+      findUnique: jest.fn(),
+      update: jest.fn().mockResolvedValue(null),
     },
     usedResetToken: {
       create: jest.fn().mockResolvedValue(null),
@@ -251,6 +253,87 @@ describe('login', () => {
     const res = await svc.login({ email: 'x@y.com', password: 'correct' });
     expect(res.token).toBe('mock-jwt-token');
     expect(jwtStub.sign).toHaveBeenCalledWith({ sub: 'user-1', email: 'x@y.com' });
+  });
+});
+
+describe('refresh', () => {
+  const OLD_HASH =
+    '2222222222222222222222222222222222222222222222222222222222222222';
+
+  it('rotates a valid, unrevoked token and returns a new pair', async () => {
+    const { svc, prismaStub } = makeService();
+    prismaStub.refreshToken.updateMany.mockResolvedValueOnce({ count: 1 });
+    prismaStub.refreshToken.findUnique.mockResolvedValue({
+      id: 'rt-1',
+      userId: 'user-1',
+      tokenHash: OLD_HASH,
+      revokedAt: new Date(),
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    prismaStub.user.findUnique.mockResolvedValue({
+      id: 'user-1',
+      email: 'x@y.com',
+    });
+
+    const res = await svc.refresh('raw-old-token');
+    expect(res.token).toBe('mock-jwt-token');
+    expect(typeof res.refreshToken).toBe('string');
+    expect(res.refreshToken).not.toBe('raw-old-token');
+    // Only ONE call should target this account's whole session set - the
+    // "nuke everything" branch must never fire on a clean rotation.
+    expect(prismaStub.refreshToken.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('throws without nuking every session when it loses a benign race against another concurrent refresh', async () => {
+    const { svc, prismaStub } = makeService();
+    // Lost the atomic claim - someone else rotated this token first.
+    prismaStub.refreshToken.updateMany.mockResolvedValueOnce({ count: 0 });
+    prismaStub.refreshToken.findUnique.mockResolvedValue({
+      id: 'rt-1',
+      userId: 'user-1',
+      tokenHash: OLD_HASH,
+      revokedAt: new Date(), // revoked moments ago, well inside the grace window
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+
+    await expect(svc.refresh('raw-old-token')).rejects.toThrow(
+      UnauthorizedException,
+    );
+    // The benign-race path must not revoke the rest of the account's
+    // sessions - that's the whole point of distinguishing it from theft.
+    expect(prismaStub.refreshToken.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('nukes every session on genuine reuse of a long-since-rotated token', async () => {
+    const { svc, prismaStub } = makeService();
+    prismaStub.refreshToken.updateMany.mockResolvedValueOnce({ count: 0 });
+    prismaStub.refreshToken.findUnique.mockResolvedValue({
+      id: 'rt-1',
+      userId: 'user-1',
+      tokenHash: OLD_HASH,
+      revokedAt: new Date(Date.now() - 60 * 60 * 1000), // revoked an hour ago
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+
+    await expect(svc.refresh('raw-old-token')).rejects.toThrow(
+      UnauthorizedException,
+    );
+    // Claim attempt + the "revoke everything for this user" call.
+    expect(prismaStub.refreshToken.updateMany).toHaveBeenCalledTimes(2);
+    expect(prismaStub.refreshToken.updateMany).toHaveBeenLastCalledWith({
+      where: { userId: 'user-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+  });
+
+  it('rejects an unknown token hash', async () => {
+    const { svc, prismaStub } = makeService();
+    prismaStub.refreshToken.updateMany.mockResolvedValueOnce({ count: 0 });
+    prismaStub.refreshToken.findUnique.mockResolvedValue(null);
+
+    await expect(svc.refresh('raw-unknown-token')).rejects.toThrow(
+      UnauthorizedException,
+    );
   });
 });
 

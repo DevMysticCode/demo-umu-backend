@@ -94,18 +94,34 @@ export class AuthService {
     return { token, refreshToken };
   }
 
+  // Two tabs/devices on the same account can have their silent-refresh
+  // timers fire within milliseconds of each other, both still holding the
+  // SAME not-yet-rotated cookie value (neither tab knows the other is about
+  // to rotate it). If one of them loses that race, the row it's looking at
+  // was revoked a moment ago by the winner - not replayed by an attacker
+  // who stole it ages ago. Only outside this window do we treat "already
+  // revoked" as a genuine reuse/theft signal. (Found via a report of users
+  // getting logged out around 2026-11-30 16:12 from exactly this pattern.)
+  private readonly REFRESH_RACE_GRACE_MS = 10_000;
+
   /**
    * Exchanges a valid, unexpired, unrevoked refresh token for a new
    * access/refresh pair, rotating the refresh token in the same operation
    * (old one is marked revoked + linked to its replacement, never reused).
    *
-   * If the presented token was ALREADY revoked — meaning it was already
-   * rotated (or explicitly logged out) once before — that's a strong signal
-   * someone is replaying a stolen refresh token after the legitimate client
-   * already moved on. We respond by revoking every other outstanding
-   * refresh token for that user, forcing every session (attacker's and
-   * victim's alike) to re-authenticate, rather than silently honouring the
-   * replay.
+   * The revoke-check is a single atomic `UPDATE ... WHERE revokedAt IS
+   * NULL`, not a separate read-then-write — a previous version read
+   * revokedAt, then wrote it a moment later, which let two concurrent
+   * requests on the same token both pass the read check before either had
+   * written, each rotating it independently (see REFRESH_RACE_GRACE_MS).
+   *
+   * If the presented token was revoked well before this call — meaning it
+   * was rotated (or explicitly logged out) some real time ago — that's a
+   * strong signal someone is replaying a stolen refresh token after the
+   * legitimate client already moved on. We respond by revoking every other
+   * outstanding refresh token for that user, forcing every session
+   * (attacker's and victim's alike) to re-authenticate, rather than
+   * silently honouring the replay.
    */
   async refresh(
     rawRefreshToken: string,
@@ -115,14 +131,37 @@ export class AuthService {
       throw new UnauthorizedException('Refresh token required');
     }
     const tokenHash = this.hashToken(rawRefreshToken);
+
+    // Atomically claim this token for rotation. Only the first caller to
+    // reach this for a given token gets count === 1 - anyone racing it
+    // gets 0, which is NOT the same as "this was already used a while ago".
+    const claimed = await this.prisma.refreshToken.updateMany({
+      where: { tokenHash, revokedAt: null },
+      data: { revokedAt: new Date(), lastUsedAt: new Date() },
+    });
+
     const existing = await this.prisma.refreshToken.findUnique({
       where: { tokenHash },
     });
     if (!existing) {
       throw new UnauthorizedException('Invalid refresh token');
     }
-    if (existing.revokedAt) {
-      // Reuse of an already-rotated/revoked token — treat as compromise.
+
+    if (claimed.count === 0) {
+      const revokedMsAgo = existing.revokedAt
+        ? Date.now() - existing.revokedAt.getTime()
+        : Infinity;
+      if (revokedMsAgo <= this.REFRESH_RACE_GRACE_MS) {
+        // Lost a benign race against another tab/device rotating the same
+        // token moments ago - the cookie the browser now holds is whatever
+        // that other request issued. Ask this caller to retry rather than
+        // nuking every session over normal concurrent use.
+        throw new UnauthorizedException(
+          'This refresh token was just rotated by another request - please retry.',
+        );
+      }
+      // Revoked a meaningful amount of time ago and replayed now - treat
+      // as compromise.
       await this.prisma.refreshToken.updateMany({
         where: { userId: existing.userId, revokedAt: null },
         data: { revokedAt: new Date() },
@@ -131,6 +170,7 @@ export class AuthService {
         'This refresh token has already been used - all sessions for this account have been signed out as a precaution.',
       );
     }
+
     if (existing.expiresAt < new Date()) {
       throw new UnauthorizedException('Refresh token has expired');
     }
@@ -146,11 +186,7 @@ export class AuthService {
     const newRawRefreshToken = await this.issueRefreshToken(user.id, meta);
     await this.prisma.refreshToken.update({
       where: { id: existing.id },
-      data: {
-        revokedAt: new Date(),
-        replacedByTokenHash: this.hashToken(newRawRefreshToken),
-        lastUsedAt: new Date(),
-      },
+      data: { replacedByTokenHash: this.hashToken(newRawRefreshToken) },
     });
 
     return {
