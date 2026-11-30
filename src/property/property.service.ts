@@ -6153,12 +6153,22 @@ export class PropertyService {
     userId: string,
     opts?: {
       messageId?: string;
-      forenameOverride?: string;
-      surnameOverride?: string;
+      // forenameOverride/surnameOverride REMOVED (security fix,
+      // pre-launch 2026-11-30): letting a caller pass an arbitrary name
+      // on retry meant anyone who passed their own KYC could then type a
+      // different person's name and get verified as owner of a property
+      // that isn't theirs. The name sent to HMLR now always comes from
+      // the identity Persona's ID check actually confirmed - see
+      // kycVerifiedFirstName/kycVerifiedLastName below.
       buildingNumberOverride?: string;
       buildingNameOverride?: string;
       streetNameOverride?: string;
       cityNameOverride?: string;
+      // Still accepted as an input for symmetry with the others, but
+      // validated against property.postcode below and rejected if it
+      // differs - never trusted outright. Changing this is how the
+      // vulnerability let someone redirect the check at a different
+      // property's postcode while keeping the same propertyId claimed.
       postcodeOverride?: string;
     },
   ) {
@@ -6290,10 +6300,24 @@ export class PropertyService {
       );
     }
 
-    // A rejected check can be retried with corrected details instead of
-    // blindly resending the same (possibly wrong) address/name - see
-    // LandRegistryCheckDto. Each override falls back to the parsed/
-    // stored value when the caller didn't supply one.
+    // Security fix (pre-launch 2026-11-30): postcodeOverride must match
+    // the claimed property's own postcode - normalised comparison so
+    // "CV56AJ" vs "CV5 6AJ" isn't rejected on whitespace/case alone.
+    // Without this, a caller could keep propertyId pointed at property A
+    // while retargeting the actual HMLR query at property B's postcode.
+    if (opts?.postcodeOverride && property.postcode) {
+      const normalise = (p: string) => p.replace(/\s+/g, '').toUpperCase();
+      if (normalise(opts.postcodeOverride) !== normalise(property.postcode)) {
+        throw new BadRequestException(
+          'postcodeOverride must match the postcode of the property being claimed.',
+        );
+      }
+    }
+
+    // A rejected check can be retried with corrected address DETAILS
+    // only - house number/name, street, town. The identity (forename/
+    // surname) and the postcode are never caller-editable; see the
+    // comments on LandRegistryCheckDto for why.
     const splitAddress = this.splitAddressForHmlr(property.addressLine1);
     const subject = property.titleNumber
       ? { titleNumber: property.titleNumber }
@@ -6307,7 +6331,7 @@ export class PropertyService {
             cityName:
               opts?.cityNameOverride ??
               (property.city ?? property.addressLine2 ?? property.county ?? undefined),
-            postcode: opts?.postcodeOverride ?? (property.postcode ?? undefined),
+            postcode: property.postcode ?? undefined,
           },
         };
 
@@ -6326,8 +6350,12 @@ export class PropertyService {
     try {
       result = await this.landRegistry.verifyOwnership({
         reference: `UMU-${propertyId.slice(0, 8)}-${userId.slice(0, 8)}`,
-        forename: opts?.forenameOverride ?? user.firstName,
-        surname: opts?.surnameOverride ?? user.lastName,
+        // The name Persona's ID check actually confirmed, falling back
+        // to the editable profile name only for users who were approved
+        // before this field existed (never for a per-request value -
+        // see the opts comment above).
+        forename: user.kycVerifiedFirstName ?? user.firstName,
+        surname: user.kycVerifiedLastName ?? user.lastName,
         subject,
         options: { continueIfOutOfHours: true },
         messageId,
@@ -6387,10 +6415,28 @@ export class PropertyService {
       topMatch?.titleNumber &&
       topMatch.titleNumber !== property.titleNumber
     ) {
+      // Also store the address HMLR itself confirmed against this title -
+      // not just the corrected input we sent, but what the register
+      // actually has on file for it (requested pre-launch, 2026-11-30:
+      // the claim/retry flow lets the number/name/street be corrected,
+      // so the property's own record should end up reflecting whatever
+      // HMLR verified, not the possibly-still-imperfect original).
+      const confirmedAddress = topMatch.address;
+      const confirmedAddressLine1 = confirmedAddress
+        ? (confirmedAddress.buildingName ||
+            [confirmedAddress.buildingNumber, confirmedAddress.streetName]
+              .filter(Boolean)
+              .join(' ')
+          ).trim() || undefined
+        : undefined;
       try {
         await this.prisma.property.update({
           where: { id: propertyId },
-          data: { titleNumber: topMatch.titleNumber },
+          data: {
+            titleNumber: topMatch.titleNumber,
+            ...(confirmedAddressLine1 ? { addressLine1: confirmedAddressLine1 } : {}),
+            ...(confirmedAddress?.cityName ? { city: confirmedAddress.cityName } : {}),
+          },
         });
       } catch (err) {
         // Non-blocking — the OV row already records the title number.

@@ -62,7 +62,10 @@ export class KycService {
     if (user.kycInquiryId && user.kycStatus === 'pending') {
       const fresh = await this.fetchRemote(user.kycInquiryId);
       if (fresh) {
-        await this.persistStatus(userId, user.kycInquiryId, fresh.status);
+        await this.persistStatus(userId, user.kycInquiryId, fresh.status, {
+          nameFirst: fresh.nameFirst,
+          nameLast: fresh.nameLast,
+        });
         if (fresh.status === 'pending' || fresh.status === 'created') {
           return {
             status: 'pending',
@@ -170,7 +173,10 @@ export class KycService {
     if (!fresh) {
       return { status: user.kycStatus ?? 'pending', inquiryId: user.kycInquiryId };
     }
-    await this.persistStatus(userId, user.kycInquiryId, fresh.status);
+    await this.persistStatus(userId, user.kycInquiryId, fresh.status, {
+      nameFirst: fresh.nameFirst,
+      nameLast: fresh.nameLast,
+    });
     return {
       status: this.normaliseStatus(fresh.status),
       inquiryId: user.kycInquiryId,
@@ -254,7 +260,10 @@ export class KycService {
       return { ok: true };
     }
 
-    await this.persistStatus(user.id, remoteId, remoteStatus);
+    await this.persistStatus(user.id, remoteId, remoteStatus, {
+      nameFirst: eventPayload?.attributes?.['name-first'] as string | undefined,
+      nameLast: eventPayload?.attributes?.['name-last'] as string | undefined,
+    });
     this.logger.log(
       `[KYC] ${eventName} → ${remoteStatus} (user=${user.id}, inquiry=${remoteId})`,
     );
@@ -282,7 +291,16 @@ export class KycService {
       const j = await r.json();
       const status = (j?.data?.attributes?.status as string) ?? 'pending';
       this.logger.log(`[KYC] poll ${remoteId} → ${status}`);
-      return { status };
+      // Persona promotes the inquiry's fields (pre-filled at creation,
+      // then overwritten with the ID-document-extracted values once the
+      // user completes the flow) onto the inquiry's own top-level
+      // attributes - this is the actual verified identity, not whatever
+      // the editable profile currently says.
+      return {
+        status,
+        nameFirst: j?.data?.attributes?.['name-first'] as string | undefined,
+        nameLast: j?.data?.attributes?.['name-last'] as string | undefined,
+      };
     } catch (err: any) {
       this.logger.error(`Persona poll network error: ${err?.message}`);
       return null;
@@ -310,12 +328,18 @@ export class KycService {
     userId: string,
     inquiryId: string,
     remoteStatus: string,
+    verifiedName?: { nameFirst?: string; nameLast?: string },
   ) {
     const status = this.normaliseStatus(remoteStatus);
     const data: any = { kycStatus: status, kycInquiryId: inquiryId };
     if (status === 'approved') {
       data.kycCompletedAt = new Date();
       data.isVerified = true;
+      // Captured once, the moment this becomes approved - this is the
+      // identity HMLR checks will use from now on, never an editable
+      // per-request value (security fix, pre-launch 2026-11-30).
+      if (verifiedName?.nameFirst) data.kycVerifiedFirstName = verifiedName.nameFirst;
+      if (verifiedName?.nameLast) data.kycVerifiedLastName = verifiedName.nameLast;
     }
     if (status === 'declined' || status === 'failed') {
       data.kycCompletedAt = new Date();

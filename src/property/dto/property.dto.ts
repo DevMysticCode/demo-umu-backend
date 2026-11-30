@@ -33,20 +33,22 @@ export class LandRegistryCheckDto {
   messageId?: string;
 
   // Launch-blocker fix (2026-11-30): a rejected check used to be retried
-  // with the exact same (often wrong) address/name - these let the
-  // frontend show an editable form after a rejection instead of blindly
-  // resending the same request. Optional and only used for THIS one
-  // HMLR call - none of these overwrite the stored Property/User rows.
-  @ApiPropertyOptional({ description: "Overrides the forename sent to HMLR for this one check, without changing the user's stored profile." })
-  @IsOptional()
-  @IsString()
-  forenameOverride?: string;
-
-  @ApiPropertyOptional({ description: "Overrides the surname sent to HMLR for this one check, without changing the user's stored profile." })
-  @IsOptional()
-  @IsString()
-  surnameOverride?: string;
-
+  // with the exact same (often wrong) address - these let the frontend
+  // show an editable form after a rejection instead of blindly resending
+  // the same request. Optional and only used for THIS one HMLR call -
+  // none of these overwrite the stored Property row.
+  //
+  // SECURITY (pre-launch 2026-11-30): forenameOverride/surnameOverride
+  // were REMOVED. Letting a caller supply an arbitrary name here let
+  // anyone who passed their own KYC then type a different person's name
+  // and get verified as owner of a property that isn't theirs. The name
+  // HMLR sees now always comes server-side from the Persona-verified
+  // identity - see property.service.ts. Do not re-add these.
+  //
+  // postcodeOverride is still accepted but is validated server-side
+  // against the property's own stored postcode and rejected if it
+  // differs - the same class of bug (redirecting the check at a
+  // different property while keeping the same propertyId claimed).
   @ApiPropertyOptional({ description: 'Overrides the building number sent to HMLR for this one check (e.g. "9", "9A", "9-11").' })
   @IsOptional()
   @IsString()

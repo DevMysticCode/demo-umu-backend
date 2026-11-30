@@ -48,6 +48,16 @@ model User {
   kycStatus                     String? // pending | approved | declined | needs_review | failed
   kycInquiryId                  String? // Persona inquiry/case id (inq_… or case_…)
   kycCompletedAt                DateTime?
+  // The name Persona's identity-document check actually confirmed, set
+  // once (when kycStatus first becomes "approved") from the inquiry's
+  // own attributes rather than the editable profile firstName/lastName.
+  // Security fix (2026-11-30, pre-launch): the HMLR ownership check used
+  // to send whatever name a caller passed in a retry override, which let
+  // a verified user claim ownership of someone else's property just by
+  // typing a different name - the name sent to HMLR must be the identity
+  // that actually passed the ID check, never client-editable.
+  kycVerifiedFirstName          String?
+  kycVerifiedLastName           String?
   lastName                      String?
   phone                         String?
   postcode                      String?

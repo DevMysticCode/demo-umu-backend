@@ -321,8 +321,6 @@ export class PropertyController {
       req.user.id,
       {
         messageId: body?.messageId,
-        forenameOverride: body?.forenameOverride,
-        surnameOverride: body?.surnameOverride,
         buildingNumberOverride: body?.buildingNumberOverride,
         buildingNameOverride: body?.buildingNameOverride,
         streetNameOverride: body?.streetNameOverride,
