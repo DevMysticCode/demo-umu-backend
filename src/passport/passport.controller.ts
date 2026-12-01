@@ -22,7 +22,7 @@ import { PassportService } from './passport.service';
 import { PassportEventsService } from './passport-events.service';
 import { PassportActionsService } from './passport-actions.service';
 import { JwtAuthGuard } from '../auth/jwt.guard';
-import { createUploadStorage, publicUrlFor, storedFilename, IMAGE_MIME_TYPES } from '../common/storage';
+import { createUploadStorage, publicUrlFor, storedFilename, DOCUMENT_MIME_TYPES } from '../common/storage';
 import { FilesService } from '../files/files.service';
 import { CreatePassportDto } from './dto/create-passport.dto';
 import { ConvertToSellerDto } from './dto/convert-to-seller.dto';
@@ -1298,15 +1298,15 @@ export class PassportController {
   @UseGuards(JwtAuthGuard)
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
-    summary: 'Upload a property image',
-    description: 'Uploads one image file to this passport\'s property-images bucket and returns its URL. Requires owner/collaborator access.',
+    summary: 'Upload a property image or PDF',
+    description: 'Uploads one image or PDF file (e.g. a floor plan) to this passport\'s property-images bucket and returns its URL. Requires owner/collaborator access.',
   })
   @ApiParam({ name: 'id', description: 'Passport ID' })
   @ApiBody({
     schema: {
       type: 'object',
       properties: {
-        file: { type: 'string', format: 'binary', description: 'Image file to upload to this passport\'s property-images bucket.' },
+        file: { type: 'string', format: 'binary', description: 'Image or PDF file to upload to this passport\'s property-images bucket.' },
       },
       required: ['file'],
     },
@@ -1325,7 +1325,11 @@ export class PassportController {
         maxMb: 20,
         // Not mimePrefix: ['image/'] any more - that also matched
         // image/svg+xml (security review 2026-09-22, finding H1).
-        mimeAllowList: IMAGE_MIME_TYPES,
+        // DOCUMENT_MIME_TYPES (images + PDF), not IMAGE_MIME_TYPES: the
+        // frontend offers "Add Photos or PDF" here (floor plans,
+        // brochures) but every PDF was failing server-side since this
+        // bucket only ever allowed images - client report, 2026-12-01.
+        mimeAllowList: DOCUMENT_MIME_TYPES,
       }),
     ),
   )
