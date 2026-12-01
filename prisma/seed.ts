@@ -1143,7 +1143,7 @@ const QUESTION_TEMPLATES: QSeed[] = [
         options: [
           { label: 'Integrated Appliances', value: 'integrated_appliances' },
           { label: 'Open Plan Kitchen', value: 'open_plan_kitchen' },
-          { label: 'Kitchen Dinner', value: 'kitchen_dinner' },
+          { label: 'Kitchen Diner', value: 'kitchen_dinner' },
           { label: 'Kitchen Island', value: 'kitchen_island' },
           { label: 'Breakfast Bar', value: 'breakfast_bar' },
           { label: 'Gallery', value: 'gallery' },

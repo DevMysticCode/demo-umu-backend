@@ -1443,7 +1443,7 @@ export class PassportService {
 
     const existingUser = await this.prisma.user.findUnique({ where: { email: normalised } });
     if (existingUser) {
-      throw new BadRequestException('This email already has an Umovingu account - add them directly instead of inviting.');
+      throw new BadRequestException('This email already has a Umovingu account - add them directly instead of inviting.');
     }
 
     const invite = await this.prisma.passportCollaboratorInvite.upsert({
@@ -1629,7 +1629,7 @@ export class PassportService {
     complete it, see its documents, and follow its progress alongside them.
   </p>
   <p style="color:#4a4b52;font-size:15px;line-height:1.55;margin:0 0 20px;">
-    You don't have an Umovingu account yet, so here's what happens next:
+    You don't have a Umovingu account yet, so here's what happens next:
   </p>
   <ol style="color:#4a4b52;font-size:15px;line-height:1.7;margin:0 0 20px;padding-left:20px;">
     <li>Create your free account with this email address.</li>
