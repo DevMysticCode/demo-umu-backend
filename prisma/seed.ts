@@ -687,9 +687,9 @@ const QUESTION_TEMPLATES: QSeed[] = [
   {
     sectionKey: 'ownershipProfile',
     taskKey: 'give_your_home_a_story',
-    title: 'What is your asking price for the property?',
+    title: 'Roughly, what price are you hoping to sell for?',
     description:
-      'State the asking price of the property. Please use slider or enter actual selling price in the box below.',
+      "A ballpark figure is fine - you don't need to be exact, and you can change this later. Use the slider or type an amount below.",
     type: 'SCALE',
     helpText: '',
     scaleMin: 50,
