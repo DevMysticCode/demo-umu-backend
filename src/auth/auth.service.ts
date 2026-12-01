@@ -155,10 +155,15 @@ export class AuthService {
         // Lost a benign race against another tab/device rotating the same
         // token moments ago - the cookie the browser now holds is whatever
         // that other request issued. Ask this caller to retry rather than
-        // nuking every session over normal concurrent use.
-        throw new UnauthorizedException(
-          'This refresh token was just rotated by another request - please retry.',
-        );
+        // nuking every session over normal concurrent use. `code` lets
+        // every frontend's refreshAccessToken() retry automatically
+        // instead of treating this the same as a real "fully signed out"
+        // failure (see useAuth.ts in each of the three frontends).
+        throw new UnauthorizedException({
+          code: 'REFRESH_RACE',
+          message:
+            'This refresh token was just rotated by another request - please retry.',
+        });
       }
       // Revoked a meaningful amount of time ago and replayed now - treat
       // as compromise.

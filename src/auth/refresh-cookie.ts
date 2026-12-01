@@ -23,24 +23,33 @@ export function refreshCookiePath(app: UmuApp): string {
 }
 
 export function refreshCookieOptions(app: UmuApp) {
+  // Secure by default everywhere, not just when NODE_ENV === 'production'
+  // exactly - this app has more than one production-flagged environment
+  // (see env.validation.ts's warnIfHmlrLooksLikeTestStub comment for the
+  // same point made elsewhere), so an exact string match risked shipping
+  // this 30-day cookie without Secure on a host that isn't literally
+  // NODE_ENV=production but is still live over HTTPS. Opt OUT explicitly
+  // (COOKIE_SECURE=false) for local HTTP dev instead (security review,
+  // 13 Oct 2026).
+  const secure = process.env.COOKIE_SECURE !== 'false';
   return {
     httpOnly: true,
-    // Secure by default everywhere, not just when NODE_ENV === 'production'
-    // exactly - this app has more than one production-flagged environment
-    // (see env.validation.ts's warnIfHmlrLooksLikeTestStub comment for the
-    // same point made elsewhere), so an exact string match risked shipping
-    // this 30-day cookie without Secure on a host that isn't literally
-    // NODE_ENV=production but is still live over HTTPS. Opt OUT explicitly
-    // (COOKIE_SECURE=false) for local HTTP dev instead (security review,
-    // 13 Oct 2026).
-    secure: process.env.COOKIE_SECURE !== 'false',
-    // 'none' (not 'lax'): the frontend and backend sit on different
-    // top-level domains (e.g. vercel.app vs railway.app), making every
-    // request cross-site - a browser never attaches a Lax cookie to a
-    // cross-site fetch/XHR, only to a top-level navigation, so the
-    // silent refresh call could never actually carry this cookie.
-    // Requires secure:true, which is already set above.
-    sameSite: 'none' as const,
+    secure,
+    // 'none' (not 'lax') in every deployed environment: the frontend and
+    // backend sit on different top-level domains (e.g. vercel.app vs
+    // railway.app), making every request cross-site - a browser never
+    // attaches a Lax cookie to a cross-site fetch/XHR, only to a
+    // top-level navigation, so the silent refresh call could never
+    // actually carry this cookie. SameSite=None requires Secure, or the
+    // browser silently drops the cookie altogether (found 2026-12-01:
+    // local HTTP dev sets secure=false above via COOKIE_SECURE=false, but
+    // this stayed hardcoded to 'none', so the cookie was never actually
+    // stored - every local refresh silently failed with "Refresh token
+    // required", only visible once you try). Falls back to 'lax' exactly
+    // when secure is false, which is also correct there: that only
+    // happens on local HTTP dev, where frontend and backend both run on
+    // localhost and are same-site anyway.
+    sameSite: secure ? ('none' as const) : ('lax' as const),
     path: refreshCookiePath(app),
     maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days, matching REFRESH_TOKEN_TTL_DAYS
   };
