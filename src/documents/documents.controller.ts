@@ -108,6 +108,30 @@ export class DocumentsController {
     return this.documentsService.deleteDocument(req.user.id, id);
   }
 
+  @ApiOperation({ summary: "Replace a document's file", description: "Owner-only. Swaps the stored file for a new one - id, name, category, visibility and sharing all stay the same. The superseded file is kept as a REPLACED entry in the document's History tab, not silently overwritten." })
+  @ApiParam({ name: 'id', description: 'The UserDocument id.' })
+  @ApiResponse({ status: 201, description: 'The updated file fields.', schema: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, fileUrl: { type: 'string' }, size: { type: 'string' }, mimeType: { type: 'string' } } } })
+  @ApiResponse({ status: 400, description: 'No file provided.' })
+  @ApiResponse({ status: 403, description: 'Caller does not own this document.' })
+  @ApiResponse({ status: 404, description: 'No such document.' })
+  @Post(':id/file')
+  @UseInterceptors(
+    FileInterceptor('file', createUploadStorage({ bucket: 'documents', maxMb: 20, mimeAllowList: DOCUMENT_MIME_TYPES })),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: {
+        file: { type: 'string', format: 'binary', description: 'The replacement file.' },
+      },
+    },
+  })
+  replaceDocument(@Req() req: any, @Param('id') id: string, @UploadedFile() file: any) {
+    return this.documentsService.replaceDocument(req.user.id, id, file);
+  }
+
   @ApiOperation({ summary: 'Get full document detail', description: "Owner-only (a collaborator's individually-granted access to the same document comes through GET /documents/shared-with-me instead, with a narrower shape). Powers the Details/Sharing/History tabs: who it's shared with, and its version history." })
   @ApiParam({ name: 'id', description: 'The UserDocument id.' })
   @ApiResponse({ status: 200, description: 'Full document detail.', schema: { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, fileUrl: { type: 'string' }, size: { type: 'string' }, mimeType: { type: 'string' }, category: { type: 'string', nullable: true }, accessLevel: { type: 'string' }, sharedWith: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' }, email: { type: 'string' } } } }, history: { type: 'array', items: { type: 'object', properties: { version: { type: 'integer' }, action: { type: 'string' }, name: { type: 'string' }, createdAt: { type: 'string', format: 'date-time' } } } } } } })

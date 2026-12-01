@@ -863,4 +863,66 @@ export class DocumentsService {
     });
     return { message: 'Document deleted' };
   }
+
+  // Swap a vault document's file in place, keeping its id/visibility/
+  // sharing/category - only the bytes and mime/size change. Client report,
+  // 2026-12-01: the Vault's document-detail page had no way to view,
+  // download, delete or replace a file at all, just metadata (visibility,
+  // sharing, history). Snapshots the OLD file as a DocumentVersion row
+  // first (same "capture what's about to change, under the new version
+  // number" pattern as deleteDocument above) so the superseded file stays
+  // visible in History, then deletes the old bytes and points the
+  // document at the new ones.
+  async replaceDocument(userId: string, documentId: string, file: any) {
+    if (!file) throw new BadRequestException('No file provided');
+    const doc = await this.prisma.userDocument.findUnique({
+      where: { id: documentId },
+    });
+    if (!doc || doc.deletedAt) throw new NotFoundException('Document not found');
+    if (doc.userId !== userId) throw new ForbiddenException('You do not own this document');
+
+    await this.prisma.documentVersion.create({
+      data: {
+        documentId: doc.id,
+        version: doc.version + 1,
+        fileUrl: doc.fileUrl,
+        fileSize: doc.fileSize,
+        mimeType: doc.mimeType,
+        name: doc.name,
+        action: 'REPLACED',
+        createdBy: userId,
+      },
+    });
+
+    if (isRemoteMode) {
+      const m = doc.fileUrl.match(/^\/uploads\/([^/]+)\/(.+)$/);
+      if (m) {
+        try { await deleteStoredFile(m[1], m[2]); } catch { /* ignore */ }
+      }
+    } else {
+      const filePath = join(process.cwd(), doc.fileUrl);
+      if (existsSync(filePath)) {
+        try { unlinkSync(filePath); } catch { /* ignore */ }
+      }
+    }
+
+    const fileUrl = publicUrlFor('documents', storedFilename(file));
+    const updated = await this.prisma.userDocument.update({
+      where: { id: documentId },
+      data: {
+        fileUrl,
+        fileSize: file.size,
+        mimeType: file.mimetype,
+        version: { increment: 1 },
+      },
+    });
+
+    return {
+      id: updated.id,
+      title: updated.name,
+      fileUrl: this.resolveUrl(updated.fileUrl, userId),
+      size: formatSize(updated.fileSize ?? null),
+      mimeType: updated.mimeType ?? '',
+    };
+  }
 }
