@@ -62,7 +62,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
-RUN apk add --no-cache openssl wget tini bash
+RUN apk add --no-cache openssl wget tini bash su-exec
 
 # Prod-only deps (no jest/eslint/etc.) and skip the prisma postinstall
 # again — we copy the generated client from the build stage.
@@ -82,12 +82,22 @@ COPY --from=build /app/prisma ./prisma
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
 
-# Persistent uploads dir — created with permissive perms so the
-# non-root `node` user can write. A real deployment should mount a
-# volume or migrate to S3/R2 instead of relying on container disk.
+# Persistent uploads dir — created with permissive perms at build time so
+# a plain `docker run` with no mounted volume still works out of the box.
+# On Railway (and any other host that mounts a persistent volume at this
+# same path) this chown is moot: the volume mount happens at container
+# START, after the image layers are already in place, and overlays
+# whatever ownership the volume itself has (Railway's is root-owned) —
+# silently undoing this exact line. Root cause of "EACCES: permission
+# denied, mkdir '/app/uploads/<bucket>'" crashing uploads in production
+# (client report, 2026-12-01 - browser saw a dropped connection with no
+# CORS header and misreported it as a CORS error, not a 500). Fixed by
+# staying root long enough to re-chown the live, already-mounted volume
+# at container START instead (see docker-entrypoint.sh), then dropping to
+# the unprivileged `node` user via su-exec right before exec'ing node -
+# so the running app process is still never root, only the brief startup
+# step that fixes the volume's permissions is.
 RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
-
-USER node
 
 EXPOSE 3000
 
@@ -96,6 +106,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
 
 # tini = PID 1 → forwards signals, reaps zombies. NestJS handles
 # SIGTERM cleanly but tini makes sure it actually receives it under
-# orchestrators that send signals to PID 1.
+# orchestrators that send signals to PID 1. Runs as root (no USER
+# directive) so docker-entrypoint.sh can chown the mounted volume; the
+# entrypoint itself drops to `node` via su-exec before exec'ing node.
 ENTRYPOINT ["tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
 CMD ["node", "dist/src/main.js"]

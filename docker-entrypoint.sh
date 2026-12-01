@@ -1,5 +1,6 @@
 #!/bin/sh
-# Container entrypoint — runs in production on App Runner.
+# Container entrypoint — runs in production on App Runner (and on
+# Railway for the demo/UAT deploy).
 #
 # App Runner injects RDS credentials as separate env vars (DB_HOST,
 # DB_PORT, DB_NAME, DB_USER, DB_PASSWORD) because Secrets Manager
@@ -9,6 +10,22 @@
 #
 # Production-only: if DATABASE_URL is already set (local docker run
 # with a .env file, CI tests, etc.) we leave it alone.
+
+# Re-chown the uploads directory NOW, after whatever volume this host
+# mounted at /app/uploads is actually in place — the Dockerfile's own
+# `chown -R node:node /app/uploads` only ever touches the image's build-
+# time layer, which a runtime-mounted volume (Railway's is root-owned)
+# completely overlays at container start. Without this, any upload
+# bucket whose directory doesn't already exist on the volume fails with
+# EACCES on mkdir and crashes that request - which showed up in
+# production as a misleading "CORS" error, since the dropped connection
+# never got a response with CORS headers at all (client report,
+# 2026-12-01). The Dockerfile no longer sets `USER node`, so this runs
+# as root; we drop to the unprivileged `node` user via su-exec below
+# before the actual app process starts - the running server is still
+# never root, only this one startup step is.
+mkdir -p /app/uploads
+chown -R node:node /app/uploads 2>/dev/null || echo "[entrypoint] WARN: could not chown /app/uploads - uploads may still fail"
 
 if [ -z "${DATABASE_URL}" ] && [ -n "${DB_HOST}" ]; then
   # URL-encode the password in case it contains special characters —
@@ -45,4 +62,7 @@ if [ "${PRISMA_SKIP_DB_PUSH:-false}" != "true" ]; then
   fi
 fi
 
-exec "$@"
+# Drop from root to the unprivileged `node` user for the actual app
+# process - everything above this line needed root (to fix the mounted
+# volume's ownership); nothing below it should run as root.
+exec su-exec node "$@"
