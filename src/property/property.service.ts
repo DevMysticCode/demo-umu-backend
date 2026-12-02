@@ -18,6 +18,7 @@ import { buildStreetViewUrl, resolveStreetViewUrl, proxiedStreetViewUrl } from '
 import { escapeForEmail } from '../common/escape-html';
 import { BoundedCache } from '../common/cache-store';
 import { isKycVerified } from '../common/kyc';
+import { PaymentService } from '../payment/payment.service';
 
 // ── EPC API helpers ──────────────────────────────────────────────────────────
 //
@@ -1504,6 +1505,7 @@ export class PropertyService {
     private passportService: PassportService,
     private landRegistry: LandRegistryService,
     private rewards: RewardsService,
+    private paymentService: PaymentService,
   ) {}
 
   // Enrichment cache. The /enrichment endpoint aggregates ~10 live
@@ -6187,15 +6189,32 @@ export class PropertyService {
     // (pre-launch 2026-11-30, deployment-team request). Every HMLR OOV
     // call is billed, so this must run before the bypass branch too, not
     // just before the real call — otherwise an unpaid/unverified caller
-    // could still get a VERIFIED row via the bypass path. "Paid claim" =
-    // a Passport for this property, owned by this user, that's moved past
-    // PENDING_PAYMENT (see PassportStatus - sections aren't seeded and the
-    // claim isn't considered paid until then).
-    const paidPassport = await this.prisma.passport.findFirst({
-      where: { propertyId, ownerId: userId, status: { not: 'PENDING_PAYMENT' } },
-      select: { id: true },
+    // could still get a VERIFIED row via the bypass path.
+    //
+    // "Paid claim" is NOT passport.status !== 'PENDING_PAYMENT' - that was
+    // the original (broken) check here, and it deadlocked every single
+    // claim: per the claim flow's own design (see claim/[id].vue's
+    // payClaimFee - "the passport stays PENDING_PAYMENT until
+    // activatePassport() ... once HM Land Registry comes back VERIFIED
+    // also sees KYC approved"), the passport is DELIBERATELY left at
+    // PENDING_PAYMENT right through a successful Stripe charge, the KYC
+    // step, AND this very HMLR check - it only leaves PENDING_PAYMENT
+    // *after* HMLR succeeds. Gating HMLR on "already past PENDING_PAYMENT"
+    // therefore required HMLR to have already succeeded before it could
+    // run - no real paying user could ever pass (production report,
+    // 2026-12-02: "Ownership not confirmed" on every claim). The real
+    // payment record is PassportPayment (see PaymentService.
+    // hasSuccessfulPayment, same check createBuyerAccess uses) - checked
+    // here via the owner's claimed Passport row for this property.
+    const claimedPassport = await this.prisma.passport.findFirst({
+      where: { propertyId, ownerId: userId },
+      select: { id: true, status: true },
     });
-    if (!paidPassport) {
+    const hasPaid =
+      !!claimedPassport &&
+      (claimedPassport.status !== 'PENDING_PAYMENT' ||
+        (await this.paymentService.hasSuccessfulPayment(userId, claimedPassport.id)));
+    if (!hasPaid) {
       throw new ForbiddenException(
         'A paid property claim is required before running a Land Registry ownership check.',
       );
