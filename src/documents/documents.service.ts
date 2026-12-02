@@ -356,14 +356,46 @@ export class DocumentsService {
   // getPassportSections' scoping. Previously this had no scoping at all,
   // so any collaborator saw every section's documents regardless of what
   // they were granted (security review, 13 Oct 2026).
+  // A MULTIPART question's file uploads (every "photos"/upload part across
+  // fixtures & fittings, EPC, etc. - by far the most common way a file gets
+  // attached to an answer) are saved into QuestionAnswer.answerJson, not
+  // the legacy single QuestionAnswer.fileUrl column - see
+  // QuestionService.answerQuestion(): a string value becomes fileUrl, an
+  // object value (every MULTIPART answer) becomes answerJson instead.
+  // mapAnswerDocs previously only ever looked at fileUrl, so every
+  // MULTIPART upload was invisible in "Home records" despite being a real,
+  // saved answer document (client report, 2026-12-02). This walks the
+  // saved JSON for anything shaped like an uploaded-file entry
+  // ({ url, name?, mimeType?, size? } - the exact shape returned by
+  // uploadPartFile/uploadQuestionCopy), regardless of which part key it
+  // sits under or how deeply nested (an upload part's answer is normally a
+  // plain array of these, but a "both" text-or-upload part wraps them in
+  // { text, files }), rather than hard-coding one shape.
+  private extractFileEntries(
+    value: any,
+  ): { url: string; name?: string; mimeType?: string; size?: number }[] {
+    if (!value || typeof value !== 'object') return [];
+    if (Array.isArray(value)) {
+      return value.flatMap((item) => this.extractFileEntries(item));
+    }
+    if (typeof value.url === 'string') {
+      return [{ url: value.url, name: value.name, mimeType: value.mimeType, size: value.size }];
+    }
+    return Object.values(value).flatMap((v) => this.extractFileEntries(v));
+  }
+
   private async mapAnswerDocs(
     passportId: string,
     userId: string,
     scope: { isOwner: boolean; sectionKeys: string[] | null; taskKeys: Record<string, string[]> | null },
   ) {
+    // Not filtering on answerJson in the query itself - Prisma's Json-null
+    // filtering is ambiguous (DB NULL vs the JSON value `null`) and easy to
+    // get wrong; fetching every answer for the passport (realistically a
+    // couple hundred rows at most) and filtering by actual file content in
+    // JS below is simpler and unambiguous.
     const answers = await this.prisma.questionAnswer.findMany({
       where: {
-        fileUrl: { not: null },
         passportQuestion: {
           passportSectionTask: { passportSection: { passportId } },
         },
@@ -390,27 +422,35 @@ export class DocumentsService {
             a.passportQuestion.passportSectionTask.key,
           ),
       )
-      .map((a) => ({
-        id: a.id,
-        kind: 'answer' as const,
-        title: a.passportQuestion.questionTemplate.title,
-        fileUrl: this.resolveUrl(a.fileUrl!, userId),
-        accessLevel: a.accessLevel,
-        provenanceStatus: computeProvenanceStatus({
-          verifiedAt: a.verifiedAt,
-          sectionKey: a.passportQuestion.passportSectionTask.passportSection.key,
-        }),
-        provenanceStatusLabel: provenanceStatusLabel({
-          verifiedAt: a.verifiedAt,
-          sectionKey: a.passportQuestion.passportSectionTask.passportSection.key,
-        }),
-        sharedWith: a.accessGrants.map((g) => ({
+      .flatMap((a) => {
+        const files = [
+          ...(a.fileUrl ? [{ url: a.fileUrl }] : []),
+          ...this.extractFileEntries(a.answerJson),
+        ];
+        const sharedWith = a.accessGrants.map((g) => ({
           id: g.collaborator.id,
           name: [g.collaborator.firstName, g.collaborator.lastName].filter(Boolean).join(' '),
-        })),
-        createdAt: a.createdAt,
-        uploadedAt: formatDate(a.createdAt),
-      }));
+        }));
+        const provenance = {
+          verifiedAt: a.verifiedAt,
+          sectionKey: a.passportQuestion.passportSectionTask.passportSection.key,
+        };
+        return files.map((f, i) => ({
+          // One QuestionAnswer can now hold several files (a MULTIPART
+          // photos part) - suffix the id per file so each still renders as
+          // its own row, while staying stable across reloads.
+          id: files.length > 1 ? `${a.id}:${i}` : a.id,
+          kind: 'answer' as const,
+          title: f.name || a.passportQuestion.questionTemplate.title,
+          fileUrl: this.resolveUrl(f.url, userId),
+          accessLevel: a.accessLevel,
+          provenanceStatus: computeProvenanceStatus(provenance),
+          provenanceStatusLabel: provenanceStatusLabel(provenance),
+          sharedWith,
+          createdAt: a.createdAt,
+          uploadedAt: formatDate(a.createdAt),
+        }));
+      });
   }
 
   private async mapPersonalDocs(userId: string) {
