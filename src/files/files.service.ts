@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { deriveHmacKey } from '../common/key-derivation';
 import { isWithinCollaboratorScope } from '../common/collaborator-scope';
 import { publicBucketAndFileFrom } from '../common/storage';
+import { extractAnswerFileEntries } from '../common/answer-files';
 
 /**
  * HMAC-signed URLs for sensitive file delivery.
@@ -263,9 +264,33 @@ export class FilesService {
     // user a collaborator at all", which let a collaborator scoped to
     // one section download files from every other section too — security
     // review, 13 Oct 2026).
-    const asAnswer = await this.prisma.questionAnswer.findFirst({
-      where: { fileUrl: { endsWith: bareUrl } },
+    //
+    // A MULTIPART answer's files live in answerJson, not this fileUrl
+    // column (see extractAnswerFileEntries' own comment), so the plain
+    // fileUrl match above misses every one of those - scoped below to
+    // just the passports this userId can already reach (owner or
+    // collaborator), rather than scanning every QuestionAnswer in the
+    // database for a JSON substring match.
+    const candidateAnswers = await this.prisma.questionAnswer.findMany({
+      where: {
+        OR: [
+          { fileUrl: { endsWith: bareUrl } },
+          {
+            passportQuestion: {
+              passportSectionTask: {
+                passportSection: {
+                  passport: {
+                    OR: [{ ownerId: userId }, { collaborators: { some: { userId } } }],
+                  },
+                },
+              },
+            },
+          },
+        ],
+      },
       select: {
+        fileUrl: true,
+        answerJson: true,
         passportQuestion: {
           select: {
             passportSectionTask: {
@@ -291,6 +316,11 @@ export class FilesService {
         },
       },
     });
+    const asAnswer = candidateAnswers.find(
+      (a) =>
+        a.fileUrl?.endsWith(bareUrl) ||
+        extractAnswerFileEntries(a.answerJson).some((f) => f.url.endsWith(bareUrl)),
+    );
     if (asAnswer) {
       const passport = asAnswer.passportQuestion.passportSectionTask.passportSection.passport;
       if (passport.ownerId === userId) return true;

@@ -3,15 +3,14 @@
  *
  * The cryptographic heart of /uploads/* auth — if any of these fail,
  * the security model is broken. DB-ownership checks are mocked here;
- * they're covered by the ownership lookup logic itself, which is just
- * a Prisma findFirst.
+ * they're covered by the ownership lookup logic itself (userOwnsFilePath).
  */
 import { FilesService } from './files.service';
 
 function makeSvc() {
   const prismaStub: any = {
     userDocument: { findFirst: jest.fn().mockResolvedValue(null) },
-    questionAnswer: { findFirst: jest.fn().mockResolvedValue(null) },
+    questionAnswer: { findMany: jest.fn().mockResolvedValue([]) },
     user: { findUnique: jest.fn().mockResolvedValue(null) },
     marketplacePayment: { findFirst: jest.fn().mockResolvedValue(null) },
   };
@@ -105,6 +104,37 @@ describe('FilesService - verifyAndAuthorise', () => {
         'user-1',
       ),
     ).rejects.toThrow(/does not own/i);
+  });
+
+  it('owns a file embedded in a MULTIPART answer (answerJson), not just the legacy fileUrl column', async () => {
+    const { svc, prismaStub } = makeSvc();
+    // A MULTIPART "photos" part's answer, e.g. { photos: [{ url, name }] } -
+    // fileUrl itself stays null for these; only answerJson carries the file.
+    prismaStub.questionAnswer.findMany.mockResolvedValue([
+      {
+        fileUrl: null,
+        answerJson: { photos: [{ url: '/uploads/passport-docs/abc.jpg', name: 'Boiler.jpg' }] },
+        passportQuestion: {
+          passportSectionTask: {
+            key: 'task-1',
+            passportSection: {
+              key: 'section-1',
+              passport: { ownerId: 'user-1', collaborators: [] },
+            },
+          },
+        },
+      },
+    ]);
+    const q = svc.buildSignedQuery('passport-docs/abc.jpg', 'user-1');
+    const params = new URLSearchParams(q);
+    await expect(
+      svc.verifyAndAuthorise(
+        'passport-docs/abc.jpg',
+        params.get('sig')!,
+        params.get('exp')!,
+        'user-1',
+      ),
+    ).resolves.toEqual({ userId: 'user-1' });
   });
 
   it('rejects an attempted user-swap (sig issued for user-1, query says user-2)', async () => {

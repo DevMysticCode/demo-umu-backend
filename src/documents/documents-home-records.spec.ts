@@ -31,9 +31,9 @@ function makeService(answers: any[]) {
       findMany: jest.fn().mockResolvedValue([]),
     },
   };
-  const filesStub: any = { buildSignedUrl: jest.fn() };
+  const filesStub: any = { buildSignedUrl: jest.fn((path: string) => `/files/${path}?signed=1`) };
   const passportServiceStub: any = {};
-  return new DocumentsService(prismaStub, filesStub, passportServiceStub);
+  return { svc: new DocumentsService(prismaStub, filesStub, passportServiceStub), filesStub };
 }
 
 function baseAnswer(overrides: Partial<any>) {
@@ -58,7 +58,7 @@ function baseAnswer(overrides: Partial<any>) {
 
 describe('DocumentsService.getPassportVaultDocuments - home records', () => {
   it('surfaces a legacy single-file answer (QuestionAnswer.fileUrl)', async () => {
-    const svc = makeService([
+    const { svc } = makeService([
       baseAnswer({ fileUrl: '/uploads/property-images/legacy.jpg' }),
     ]);
     const { homeRecords } = await svc.getPassportVaultDocuments(PASSPORT_ID, OWNER_ID);
@@ -67,7 +67,7 @@ describe('DocumentsService.getPassportVaultDocuments - home records', () => {
   });
 
   it('surfaces every file in a MULTIPART photos answer (answerJson array)', async () => {
-    const svc = makeService([
+    const { svc } = makeService([
       baseAnswer({
         answerJson: {
           photos: [
@@ -85,7 +85,7 @@ describe('DocumentsService.getPassportVaultDocuments - home records', () => {
   });
 
   it('surfaces a file nested in a text-or-upload "both" part ({ text, files })', async () => {
-    const svc = makeService([
+    const { svc } = makeService([
       baseAnswer({
         answerJson: {
           evidence: { text: 'See attached', files: [{ url: '/uploads/property-images/c.jpg' }] },
@@ -98,10 +98,25 @@ describe('DocumentsService.getPassportVaultDocuments - home records', () => {
   });
 
   it('does not surface a plain text-only answer', async () => {
-    const svc = makeService([
+    const { svc } = makeService([
       baseAnswer({ answerJson: { property_address: { line1: '1 Example Road' } } }),
     ]);
     const { homeRecords } = await svc.getPassportVaultDocuments(PASSPORT_ID, OWNER_ID);
     expect(homeRecords).toHaveLength(0);
+  });
+
+  it('serves a passport-docs file through a signed /files/* URL, not a bare unsigned /uploads/* link', async () => {
+    // passport-docs is a PRIVATE bucket (common/storage.ts) - PublicUploadsController
+    // 404s anything not in PUBLIC_BUCKETS, so a bare /uploads/passport-docs/...
+    // link the server itself generated 404'd every time it was opened
+    // (client report, 2026-12-02: "It shows the image but it did not open
+    // the file and gives File not found").
+    const { svc, filesStub } = makeService([
+      baseAnswer({ fileUrl: '/uploads/passport-docs/boiler.jpg' }),
+    ]);
+    const { homeRecords } = await svc.getPassportVaultDocuments(PASSPORT_ID, OWNER_ID);
+    expect(homeRecords).toHaveLength(1);
+    expect(filesStub.buildSignedUrl).toHaveBeenCalledWith('passport-docs/boiler.jpg', OWNER_ID);
+    expect(homeRecords[0].fileUrl).toMatch(/^https?:\/\/.*\/files\/passport-docs\/boiler\.jpg\?signed=1$/);
   });
 });

@@ -17,7 +17,9 @@ import {
   deleteStoredFile,
   isRemoteMode,
   uploadsPathFrom,
+  PUBLIC_BUCKETS,
 } from '../common/storage';
+import { extractAnswerFileEntries } from '../common/answer-files';
 
 const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3002';
 
@@ -35,10 +37,18 @@ export const VAULT_CATEGORIES = [
 ] as const;
 const VAULT_CATEGORY_KEYS = new Set(VAULT_CATEGORIES.map((c) => c.key));
 
-// `documents/` is a private bucket — access goes via /files/* signed URLs
-// rather than the static /uploads/* mount (which intentionally doesn't
-// serve sensitive buckets — see main.ts).
-const PRIVATE_BUCKETS = new Set(['documents']);
+// Only property-images/job-photos are genuinely public (PUBLIC_BUCKETS in
+// common/storage.ts) - every other bucket, including passport-docs, kyc
+// and avatars, is private and must be served via /files/* signed URLs, not
+// the unsigned /uploads/* mount (PublicUploadsController 404s anything not
+// in PUBLIC_BUCKETS - see main.ts). This used to hard-code just
+// ['documents'] as "private", so an answer file stored in passport-docs
+// got a bare, unsigned /uploads/passport-docs/... link that the server
+// itself then refused to serve at all, 404ing every time it was opened
+// (client report, 2026-12-02).
+function isPrivateBucket(bucket: string): boolean {
+  return !PUBLIC_BUCKETS.has(bucket);
+}
 
 function bucketOf(fileUrl: string | null | undefined): string | null {
   const uploadsPath = uploadsPathFrom(fileUrl);
@@ -102,7 +112,7 @@ export class DocumentsService {
     if (!uploadsPath) return fileUrl; // already a full non-uploads URL - leave as-is
 
     const bucket = bucketOf(fileUrl);
-    if (bucket && PRIVATE_BUCKETS.has(bucket)) {
+    if (bucket && isPrivateBucket(bucket)) {
       // strip the /uploads/ prefix — /files/<bucket>/<filename>
       const relPath = uploadsPath.replace(/^\/uploads\//, '');
       return `${BASE_URL}${this.files.buildSignedUrl(relPath, viewerUserId)}`;
@@ -356,34 +366,6 @@ export class DocumentsService {
   // getPassportSections' scoping. Previously this had no scoping at all,
   // so any collaborator saw every section's documents regardless of what
   // they were granted (security review, 13 Oct 2026).
-  // A MULTIPART question's file uploads (every "photos"/upload part across
-  // fixtures & fittings, EPC, etc. - by far the most common way a file gets
-  // attached to an answer) are saved into QuestionAnswer.answerJson, not
-  // the legacy single QuestionAnswer.fileUrl column - see
-  // QuestionService.answerQuestion(): a string value becomes fileUrl, an
-  // object value (every MULTIPART answer) becomes answerJson instead.
-  // mapAnswerDocs previously only ever looked at fileUrl, so every
-  // MULTIPART upload was invisible in "Home records" despite being a real,
-  // saved answer document (client report, 2026-12-02). This walks the
-  // saved JSON for anything shaped like an uploaded-file entry
-  // ({ url, name?, mimeType?, size? } - the exact shape returned by
-  // uploadPartFile/uploadQuestionCopy), regardless of which part key it
-  // sits under or how deeply nested (an upload part's answer is normally a
-  // plain array of these, but a "both" text-or-upload part wraps them in
-  // { text, files }), rather than hard-coding one shape.
-  private extractFileEntries(
-    value: any,
-  ): { url: string; name?: string; mimeType?: string; size?: number }[] {
-    if (!value || typeof value !== 'object') return [];
-    if (Array.isArray(value)) {
-      return value.flatMap((item) => this.extractFileEntries(item));
-    }
-    if (typeof value.url === 'string') {
-      return [{ url: value.url, name: value.name, mimeType: value.mimeType, size: value.size }];
-    }
-    return Object.values(value).flatMap((v) => this.extractFileEntries(v));
-  }
-
   private async mapAnswerDocs(
     passportId: string,
     userId: string,
@@ -425,7 +407,7 @@ export class DocumentsService {
       .flatMap((a) => {
         const files = [
           ...(a.fileUrl ? [{ url: a.fileUrl }] : []),
-          ...this.extractFileEntries(a.answerJson),
+          ...extractAnswerFileEntries(a.answerJson),
         ];
         const sharedWith = a.accessGrants.map((g) => ({
           id: g.collaborator.id,
