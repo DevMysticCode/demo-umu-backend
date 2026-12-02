@@ -2603,6 +2603,8 @@ export class PropertyService {
       if (!property.sqft) updateData.sqft = epcData.sqft ?? null;
       if (!property.bedrooms) updateData.bedrooms = epcData.bedrooms ?? null;
       if (!property.tenure) updateData.tenure = epcData.tenure ?? null;
+      if (!(property as any).propertyType)
+        updateData.propertyType = epcData.propertyType ?? null;
       if (!property.yearBuilt) updateData.yearBuilt = epcData.yearBuilt ?? null;
       if (!property.heatingType)
         updateData.heatingType = epcData.heatingType ?? null;
