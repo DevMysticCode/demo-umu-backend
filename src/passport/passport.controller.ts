@@ -472,6 +472,7 @@ export class PassportController {
       type: 'object',
       properties: {
         email: { type: 'string', description: 'The email address to invite - this person has no UMU account yet' },
+        inviteeName: { type: 'string', description: "The invitee's name, so the invite email can greet them by name instead of a bare \"Hi,\" - this person has no UMU account yet, so this is the only name we have for them" },
         role: { type: 'string', description: "A free-text label for display only, e.g. 'Solicitor', 'Family member' - carries no access implications itself" },
         sectionKeys: { type: 'array', items: { type: 'string' }, description: 'Which passport sections this collaborator can see once they join. Empty/omitted means unrestricted (every section).' },
         taskKeys: {
@@ -497,6 +498,7 @@ export class PassportController {
   async inviteCollaborator(
     @Param('id') passportId: string,
     @Body('email') email: string,
+    @Body('inviteeName') inviteeName: string | undefined,
     @Body('role') role: string | undefined,
     @Body('sectionKeys') sectionKeys: string[] | undefined,
     @Body('taskKeys') taskKeys: Record<string, string[]> | undefined,
@@ -511,7 +513,7 @@ export class PassportController {
       passportId,
       req.user.id,
       email,
-      { role, sectionKeys, taskKeys, historyAccess, permission, accessDuration, expiresAt },
+      { inviteeName, role, sectionKeys, taskKeys, historyAccess, permission, accessDuration, expiresAt },
       origin,
     );
   }

@@ -1422,6 +1422,7 @@ export class PassportService {
     requesterId: string,
     email: string,
     opts?: {
+      inviteeName?: string;
       role?: string;
       sectionKeys?: string[] | null;
       taskKeys?: Record<string, string[]> | null;
@@ -1446,12 +1447,15 @@ export class PassportService {
       throw new BadRequestException('This email already has a Umovingu account - add them directly instead of inviting.');
     }
 
+    const inviteeName = opts?.inviteeName?.trim() || null;
+
     const invite = await this.prisma.passportCollaboratorInvite.upsert({
       where: { passportId_email: { passportId, email: normalised } },
       create: {
         passportId,
         invitedByUserId: requesterId,
         email: normalised,
+        inviteeName,
         role: opts?.role ?? null,
         sectionKeys: opts?.sectionKeys ?? undefined,
         taskKeys: opts?.taskKeys ?? undefined,
@@ -1461,6 +1465,9 @@ export class PassportService {
       },
       update: {
         invitedByUserId: requesterId,
+        // Keep the name from an earlier invite to the same email if this
+        // retry/resend didn't supply one, rather than blanking it out.
+        ...(inviteeName ? { inviteeName } : {}),
         role: opts?.role ?? null,
         sectionKeys: opts?.sectionKeys ?? undefined,
         taskKeys: opts?.taskKeys ?? undefined,
@@ -1487,6 +1494,7 @@ export class PassportService {
 
     await this.sendJoinUmovinguInviteEmail({
       to: normalised,
+      inviteeName: invite.inviteeName,
       ownerFirstName: owner?.firstName ?? null,
       ownerLastName: owner?.lastName ?? null,
       propertyAddressLine1: property?.addressLine1 ?? null,
@@ -1599,6 +1607,7 @@ export class PassportService {
 
   private async sendJoinUmovinguInviteEmail(params: {
     to: string;
+    inviteeName?: string | null;
     ownerFirstName: string | null;
     ownerLastName: string | null;
     propertyAddressLine1: string | null;
@@ -1606,7 +1615,10 @@ export class PassportService {
     requestOrigin?: string | null;
   }) {
     if (!process.env.RESEND_API_KEY) return;
-    const signupLink = `${this.frontendBaseUrl(params.requestOrigin)}/onboarding/signup?email=${encodeURIComponent(params.to)}&ref=collaborator-invite`;
+    const inviteeFirstName = params.inviteeName?.trim().split(/\s+/)[0] || null;
+    const signupLink =
+      `${this.frontendBaseUrl(params.requestOrigin)}/onboarding/signup?email=${encodeURIComponent(params.to)}&ref=collaborator-invite` +
+      (params.inviteeName ? `&name=${encodeURIComponent(params.inviteeName)}` : '');
     const ownerName = escapeForEmail(
       [params.ownerFirstName, params.ownerLastName].filter(Boolean).join(' ') ||
         'A property owner on Umovingu',
@@ -1622,7 +1634,7 @@ export class PassportService {
         html: `
 <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:520px;margin:0 auto;padding:32px 24px;background:#ffffff;">
   <h2 style="color:#1f2024;font-size:22px;margin:0 0 12px;">You've been invited to Umovingu</h2>
-  <p style="color:#4a4b52;font-size:15px;line-height:1.55;margin:0 0 16px;">Hi,</p>
+  <p style="color:#4a4b52;font-size:15px;line-height:1.55;margin:0 0 16px;">Hi${inviteeFirstName ? ` ${escapeForEmail(inviteeFirstName)}` : ''},</p>
   <p style="color:#4a4b52;font-size:15px;line-height:1.55;margin:0 0 20px;">
     <strong>${ownerName}</strong> would like to add you as a collaborator on the Property Passport
     ${propertyLine ? `for <strong>${propertyLine}</strong>` : 'for their property'} - so you can help

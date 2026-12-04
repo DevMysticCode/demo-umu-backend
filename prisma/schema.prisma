@@ -733,6 +733,11 @@ model PassportCollaboratorInvite {
   passportId      String
   invitedByUserId String
   email           String
+  // The owner doesn't yet know this person's UMU account (there isn't
+  // one), so this is the only name we have for them until they sign up -
+  // lets the invite email greet them by name instead of a bare "Hi,"
+  // (client report, 2026-12-04).
+  inviteeName     String?
   role            String?
   sectionKeys     Json?
   taskKeys        Json? // same shape/meaning as PassportCollaborator.taskKeys, carried over on accept
