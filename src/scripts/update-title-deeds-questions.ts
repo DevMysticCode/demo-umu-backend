@@ -18,6 +18,17 @@
  * content is. Not part of prisma/seed.ts, which wipes and fully re-seeds
  * live passport data on every run.
  *
+ * The ids below are this content's DEMO-database ids, captured when this
+ * script was written. QuestionTemplate.id is a freshly-generated uuid() at
+ * seed time, so a DIFFERENT environment seeded independently (e.g. the
+ * client's own production database) has different ids for the very same
+ * two logical questions — this script was only ever run against demo, so
+ * production kept the old placeholder content indefinitely (client report,
+ * 2026-12-04: "Title Deeds doesn't match the mobile app"). Each id is now
+ * resolved per-environment by (sectionKey, taskKey, order) when the literal
+ * id below isn't found there, so this is safe to re-run against any
+ * environment rather than needing per-environment edits.
+ *
  * Idempotent — safe to re-run.
  *
  * Usage:
@@ -48,8 +59,10 @@ const NEW_SECTION_TITLE = 'Title Register and Plan';
 const NEW_SELLER_GUIDANCE =
   "Provide buyer's conveyancer with a copy of the property's Official Copy of the Register (Title Register) and Title Plan, both available from HM Land Registry. If you were given any original deeds when you bought the property - from before it was registered with HM Land Registry - include those in the same upload as the Title Register; they don't need to be uploaded separately. If you don't have current copies to hand, you (or your solicitor) can order them from HM Land Registry.";
 
+const TASK_KEY = 'title_deeds_review';
+
 const TITLE_REGISTER_QUESTION = {
-  id: '5a4060ad-8482-4936-9867-5d9cb105d3bf', // currently the "planning notices" RADIO
+  id: '5a4060ad-8482-4936-9867-5d9cb105d3bf', // demo's id for the "planning notices" RADIO
   title: '',
   description: null as string | null,
   helpText: null as string | null,
@@ -88,7 +101,7 @@ const TITLE_REGISTER_QUESTION = {
 };
 
 const TITLE_PLAN_QUESTION = {
-  id: '1d033644-d158-453b-9dc7-508c26083e07', // currently the combined "register + plan" UPLOAD
+  id: '1d033644-d158-453b-9dc7-508c26083e07', // demo's id for the combined "register + plan" UPLOAD
   title: '',
   description: null as string | null,
   helpText: null as string | null,
@@ -147,14 +160,36 @@ async function main() {
   }
 
   for (const q of [TITLE_REGISTER_QUESTION, TITLE_PLAN_QUESTION]) {
-    const { id, ...data } = q;
-    const existing = await prisma.questionTemplate.findUnique({ where: { id } });
+    const { id: demoId, ...data } = q;
+    let existing = await prisma.questionTemplate.findUnique({ where: { id: demoId } });
+    let targetId = demoId;
+
+    // This environment didn't seed with demo's id for this question (every
+    // environment's QuestionTemplate.id is its own freshly-generated uuid())
+    // - fall back to resolving it the same way the real question actually
+    // identifies itself: this task's two questions are still just a RADIO
+    // and an UPLOAD, distinguished by their original seed order (1 and 2).
     if (!existing) {
-      console.warn(`  SKIPPED - QuestionTemplate not found: ${id} (has the seed changed since this script was written?)`);
+      const candidate = await prisma.questionTemplate.findFirst({
+        where: { sectionKey: SECTION_KEY, taskKey: TASK_KEY, order: q.order },
+      });
+      if (!candidate) {
+        console.warn(`  SKIPPED - no QuestionTemplate found for ${TASK_KEY} order ${q.order} (has the seed changed since this script was written?)`);
+        continue;
+      }
+      existing = candidate;
+      targetId = candidate.id;
+    }
+
+    // Already updated (either really is this content, or a previous run of
+    // this script already got there) - leave it alone.
+    if (existing.type === 'MULTIPART' && JSON.stringify((existing.parts as any)?.[0]?.title) === JSON.stringify(q.parts[0].title)) {
+      console.log(`  already up to date: ${targetId} -> "${q.parts[0].title}"`);
       continue;
     }
-    await prisma.questionTemplate.update({ where: { id }, data: data as any });
-    console.log(`  updated: ${id} -> "${q.parts[0].title}"`);
+
+    await prisma.questionTemplate.update({ where: { id: targetId }, data: data as any });
+    console.log(`  updated: ${targetId} -> "${q.parts[0].title}"`);
   }
 
   console.log('\nDone. No backfill needed - task structure (title_deeds_review, order 1 & 2) is unchanged.');

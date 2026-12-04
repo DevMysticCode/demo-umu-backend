@@ -135,3 +135,4 @@ __MACOSX/
 # clj-kondo linter cache (editor-tooling artifact, ~12k files, never
 # meant to be committed — security/launch review finding #17 follow-up).
 .clj-kondo/.cache/
+admin-secret.txt
