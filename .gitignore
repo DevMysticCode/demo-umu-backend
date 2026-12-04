@@ -136,3 +136,4 @@ __MACOSX/
 # meant to be committed — security/launch review finding #17 follow-up).
 .clj-kondo/.cache/
 admin-secret.txt
+secret.txt
