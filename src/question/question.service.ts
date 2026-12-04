@@ -272,7 +272,13 @@ export class QuestionService {
         entityId: questionId,
         sectionId: question.passportSectionTask.passportSection.key,
         sourceType: 'OWNER_INPUT',
-        visibilityClass: 'OWNER_ONLY',
+        // A collaborator granted historyAccess still can't see an
+        // OWNER_ONLY event (PassportEventsService.authorizeHistoryRead
+        // only grants them COLLABORATOR/BUYER/PUBLIC) - this was leaving
+        // History empty for every collaborator regardless of their access
+        // level, since answers/uploads are almost everything it logs
+        // (client report, 2026-12-04).
+        visibilityClass: 'COLLABORATOR',
         beforeRef: previousAnswer
           ? { answerText: previousAnswer.answerText, answerJson: previousAnswer.answerJson, fileUrl: previousAnswer.fileUrl }
           : null,
@@ -414,7 +420,9 @@ export class QuestionService {
       entityId: questionId,
       sectionId: question.passportSectionTask.passportSection.key,
       sourceType: 'OWNER_INPUT',
-      visibilityClass: 'OWNER_ONLY',
+      // See the matching comment on the answerQuestion() event above -
+      // same OWNER_ONLY-hides-it-from-every-collaborator bug.
+      visibilityClass: 'COLLABORATOR',
       beforeRef: previousAnswer?.fileUrl ? { fileUrl: previousAnswer.fileUrl, ...(previousAnswer.answerJson as object ?? {}) } : null,
       afterRef: { fileUrl, fileName: file.originalname, mimeType: file.mimetype, size: file.size },
       correlationId: questionId,
