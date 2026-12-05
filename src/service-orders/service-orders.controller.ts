@@ -30,14 +30,14 @@ export class ServiceOrdersController {
   constructor(private readonly service: ServiceOrdersService) {}
 
   @Get('catalogue')
-  @ApiOperation({ summary: 'Fixed price list for searches/surveys ordering' })
+  @ApiOperation({ summary: 'Searches/surveys catalogue (what each item is + how to get it yourself)' })
   getCatalogue() {
     return { searches: SEARCHES_CATALOGUE, surveys: SURVEYS_CATALOGUE };
   }
 
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post()
-  @ApiOperation({ summary: 'Place a search/survey order (creates a Stripe PaymentIntent unless every item is quote-only)' })
+  @ApiOperation({ summary: 'Ask UMovingU to arrange a search/survey - no payment, emails ops + a confirmation to the customer' })
   create(@Body() dto: CreateServiceOrderDto, @CurrentUserId() userId: string) {
     return this.service.createOrder(userId, dto);
   }

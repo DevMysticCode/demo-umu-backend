@@ -2553,22 +2553,16 @@ model ServiceOrder {
   passportId String
   passport   Passport @relation(fields: [passportId], references: [id], onDelete: Cascade)
 
-  // 'searches' | 'surveys' — which passport section this order was placed
+  // 'searches' | 'surveys' — which passport section this request was placed
   // from; drives which catalogue + which section the fulfilled report
   // eventually attaches back to.
   section String
 
-  // Snapshot of the catalogue items selected at order time (id, name,
-  // pricePence|null) — never re-read live from the catalogue file later, so
-  // a future price change can't retroactively alter a placed order's total.
+  // Snapshot of the catalogue items requested at submit time (id, name,
+  // description) — not re-read live from the catalogue file later, so a
+  // future catalogue edit never retroactively changes what a placed
+  // request says it asked for.
   items Json
-
-  // Sum of the priced items' pricePence (quote-only items contribute 0).
-  // `quoteOnly` is true only when EVERY selected item has no fixed price
-  // (currently just the Specialist survey) — a mixed basket is never
-  // quote-only, it's charged for its priced items.
-  totalAmountPence Int
-  quoteOnly        Boolean @default(false)
 
   propertyAddress         String
   postcode                String
@@ -2578,17 +2572,16 @@ model ServiceOrder {
   contactName             String
   contactEmail            String
   contactPhone            String?
-  consentAt               DateTime // when the user ticked "share these details with the provider"
+  consentAt               DateTime // when the user ticked "share these details with our team"
 
-  // pending_payment (created, awaiting Stripe) | quote_requested (quote-only
-  // basket, no payment needed) | paid | submitted_to_supplier (staff has
-  // manually passed it on) | fulfilled | cancelled
-  status                String  @default("pending_payment")
-  stripePaymentIntentId String? @unique
-  reference             String  @unique // e.g. UMU-SRV-00042, shown to the user as their order reference
-
-  createdAt DateTime  @default(now())
-  paidAt    DateTime?
+  // No payment is taken for these (client request, 2026-12-05 - there is no
+  // live supplier integration, so we can't track a third party's fulfilment
+  // status): submitted (just logged, ops notified) | in_progress (staff has
+  // taken it on) | fulfilled | cancelled. Moved forward by staff action via
+  // the admin endpoints, same as before.
+  status    String   @default("submitted")
+  reference String   @unique // e.g. UMU-SRV-00042, shown to the user as their request reference
+  createdAt DateTime @default(now())
 
   @@index([userId, passportId])
   @@index([status])

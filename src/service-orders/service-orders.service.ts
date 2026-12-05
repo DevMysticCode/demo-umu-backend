@@ -5,7 +5,6 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import Stripe from 'stripe';
 import { Resend } from 'resend';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateServiceOrderDto } from './dto/create-service-order.dto';
@@ -15,45 +14,25 @@ import {
 } from './service-order-catalogue';
 
 /**
- * Searches/Surveys ordering (client prototype, 2026-12-05). There is no
- * live supplier integration (tmgroup/Houzecheck-style) yet, so this takes
- * a REAL Stripe payment (unlike the prototype's "Simulate Stripe payment"
- * mock) but fulfilment is manual: every paid or quote-requested order
- * emails the ops team, and status moves forward by staff action, not by
- * any supplier webhook.
+ * Searches/Surveys "ask UMovingU to arrange this" requests (client
+ * request, 2026-12-05 - replaces the original Stripe-charged ordering
+ * flow built earlier the same day). There is no live supplier
+ * integration and no way to track a third party's fulfilment status,
+ * so this never takes payment: it just captures what we already know
+ * about the property/owner plus whatever the customer fills in, emails
+ * the ops team to action manually, and confirms to the customer that
+ * their request has been logged.
  */
 @Injectable()
 export class ServiceOrdersService {
-  private readonly stripe: Stripe;
   private readonly logger = new Logger(ServiceOrdersService.name);
 
-  constructor(private prisma: PrismaService) {
-    const key = process.env.STRIPE_SECRET_KEY;
-    if (!key) throw new Error('STRIPE_SECRET_KEY is not set');
-    this.stripe = new Stripe(key);
-  }
+  constructor(private prisma: PrismaService) {}
 
-  /**
-   * Validates the basket against the catalogue, snapshots the chosen
-   * items' price, and either:
-   *   - basket is 100% quote-only items → creates the order as
-   *     'quote_requested' immediately (no Stripe involved), or
-   *   - basket has at least one priced item → creates it as
-   *     'pending_payment' and returns a Stripe PaymentIntent for the
-   *     priced subtotal (quote-only items in a mixed basket are still
-   *     recorded, just not charged for).
-   */
   async createOrder(
     userId: string,
     dto: CreateServiceOrderDto,
-  ): Promise<{
-    orderId: string;
-    reference: string;
-    status: string;
-    totalAmountPence: number;
-    quoteOnly: boolean;
-    clientSecret: string | null;
-  }> {
+  ): Promise<{ orderId: string; reference: string; status: string }> {
     const passport = await this.prisma.passport.findUnique({
       where: { id: dto.passportId },
       select: { id: true, ownerId: true },
@@ -79,19 +58,16 @@ export class ServiceOrdersService {
       );
     }
     if (dto.section === 'surveys' && uniqueIds.length > 1) {
-      throw new BadRequestException('Only one survey or valuation can be ordered at a time');
+      throw new BadRequestException('Only one survey or valuation can be requested at a time');
     }
     if (uniqueIds.includes('special') && !dto.specialIssueDescription?.trim()) {
       throw new BadRequestException(
-        'specialIssueDescription is required when ordering a Specialist survey',
+        'specialIssueDescription is required when requesting a Specialist survey',
       );
     }
     if (!dto.consent) {
-      throw new BadRequestException('Consent to share details with the service provider is required');
+      throw new BadRequestException('Consent to share details with our team is required');
     }
-
-    const totalAmountPence = items.reduce((sum, i) => sum + (i.pricePence ?? 0), 0);
-    const quoteOnly = items.every((i) => i.pricePence === null);
 
     const reference = `UMU-SRV-${Date.now().toString(36).toUpperCase()}`;
 
@@ -101,8 +77,6 @@ export class ServiceOrdersService {
         passportId: dto.passportId,
         section: dto.section,
         items: items as unknown as any,
-        totalAmountPence,
-        quoteOnly,
         propertyAddress: dto.propertyAddress,
         postcode: dto.postcode,
         purpose: dto.purpose,
@@ -112,54 +86,14 @@ export class ServiceOrdersService {
         contactEmail: dto.contactEmail,
         contactPhone: dto.contactPhone ?? null,
         consentAt: new Date(),
-        status: quoteOnly ? 'quote_requested' : 'pending_payment',
+        status: 'submitted',
         reference,
       },
     });
 
-    if (quoteOnly) {
-      await this.notifyOps(order.id);
-      return {
-        orderId: order.id,
-        reference,
-        status: order.status,
-        totalAmountPence,
-        quoteOnly,
-        clientSecret: null,
-      };
-    }
+    await Promise.all([this.notifyOps(order.id), this.notifyCustomer(order.id)]);
 
-    const intent = await this.stripe.paymentIntents.create({
-      amount: totalAmountPence,
-      currency: 'gbp',
-      description: `${dto.section === 'searches' ? 'Property search' : 'Property survey'} order ${reference} - UMovingU`,
-      automatic_payment_methods: { enabled: true },
-      metadata: {
-        umuType: 'service_order',
-        serviceOrderId: order.id,
-        userId,
-        passportId: dto.passportId,
-      },
-    });
-
-    if (!intent.client_secret) {
-      await this.prisma.serviceOrder.delete({ where: { id: order.id } });
-      throw new Error('Stripe returned no client_secret');
-    }
-
-    await this.prisma.serviceOrder.update({
-      where: { id: order.id },
-      data: { stripePaymentIntentId: intent.id },
-    });
-
-    return {
-      orderId: order.id,
-      reference,
-      status: order.status,
-      totalAmountPence,
-      quoteOnly,
-      clientSecret: intent.client_secret,
-    };
+    return { orderId: order.id, reference, status: order.status };
   }
 
   async listMyOrders(userId: string) {
@@ -175,43 +109,17 @@ export class ServiceOrdersService {
     return order;
   }
 
-  /**
-   * Called from PaymentService.handleWebhook when a PaymentIntent carries
-   * `umuType: 'service_order'` — kept here (not in PaymentService) so the
-   * order lifecycle + ops notification stay next to the rest of this
-   * module's logic.
-   */
-  async handlePaymentEvent(event: Stripe.Event): Promise<void> {
-    const intent = event.data.object as Stripe.PaymentIntent;
-    const orderId = intent.metadata?.serviceOrderId;
-    if (!orderId) return;
-
-    switch (event.type) {
-      case 'payment_intent.succeeded': {
-        const updated = await this.prisma.serviceOrder.updateMany({
-          where: { id: orderId, status: 'pending_payment' },
-          data: { status: 'paid', paidAt: new Date() },
-        });
-        if (updated.count > 0) await this.notifyOps(orderId);
-        break;
-      }
-      case 'payment_intent.payment_failed':
-      case 'payment_intent.canceled':
-        await this.prisma.serviceOrder.updateMany({
-          where: { id: orderId, status: 'pending_payment' },
-          data: { status: 'cancelled' },
-        });
-        break;
-      default:
-        break;
-    }
+  private itemsSummary(order: { items: unknown }): string {
+    return (order.items as unknown as ServiceOrderCatalogueItem[])
+      .map((i) => `- ${i.name}`)
+      .join('\n');
   }
 
   /**
-   * Best-effort email to the ops inbox so a human actually places the
-   * order with the real supplier — there is no automated fulfilment.
-   * Silently no-ops if SERVICE_ORDERS_NOTIFY_EMAIL isn't configured
-   * (logs instead), matching NotificationsService's "never throws"
+   * Best-effort email to the ops inbox so a human actually follows up
+   * with the customer — there is no automated fulfilment. Silently
+   * no-ops if SERVICE_ORDERS_NOTIFY_EMAIL isn't configured (logs
+   * instead), matching NotificationsService's "never throws"
    * philosophy for non-critical delivery channels.
    */
   private async notifyOps(orderId: string): Promise<void> {
@@ -221,7 +129,7 @@ export class ServiceOrdersService {
 
     if (!to) {
       this.logger.warn(
-        `[service-orders] SERVICE_ORDERS_NOTIFY_EMAIL not set - order ${order.reference} (${order.status}) was not emailed to ops`,
+        `[service-orders] SERVICE_ORDERS_NOTIFY_EMAIL not set - request ${order.reference} was not emailed to ops`,
       );
       return;
     }
@@ -229,30 +137,57 @@ export class ServiceOrdersService {
     try {
       const resend = new Resend(process.env.RESEND_API_KEY);
       const from = process.env.RESEND_FROM ?? 'UMovingU <info@umovingu.io>';
-      const items = (order.items as unknown as ServiceOrderCatalogueItem[])
-        .map((i) => `- ${i.name}${i.pricePence === null ? ' (quote required)' : ` - £${(i.pricePence / 100).toFixed(2)}`}`)
-        .join('\n');
       await resend.emails.send({
         from,
         to: [to],
-        subject: `${order.status === 'quote_requested' ? 'Quote requested' : 'New paid order'}: ${order.reference}`,
+        subject: `New ${order.section === 'searches' ? 'search' : 'survey'} request: ${order.reference}`,
         html: `
           <p><strong>Reference:</strong> ${order.reference}</p>
           <p><strong>Section:</strong> ${order.section}</p>
-          <p><strong>Status:</strong> ${order.status}</p>
-          <p><strong>Items:</strong><br>${items.replace(/\n/g, '<br>')}</p>
-          <p><strong>Total:</strong> ${order.quoteOnly ? 'Quote required' : `£${(order.totalAmountPence / 100).toFixed(2)}`}</p>
+          <p><strong>Items requested:</strong><br>${this.itemsSummary(order).replace(/\n/g, '<br>')}</p>
           <p><strong>Property:</strong> ${order.propertyAddress}, ${order.postcode}</p>
           <p><strong>Purpose:</strong> ${order.purpose}</p>
           ${order.accessPreferences ? `<p><strong>Access preferences:</strong> ${order.accessPreferences}</p>` : ''}
           ${order.specialIssueDescription ? `<p><strong>Issue described:</strong> ${order.specialIssueDescription}</p>` : ''}
           <p><strong>Contact:</strong> ${order.contactName} - ${order.contactEmail}${order.contactPhone ? ` - ${order.contactPhone}` : ''}</p>
-          <p>Place this with the real supplier and update its status via the admin endpoints once actioned.</p>
+          <p>No payment has been taken. Follow up with the customer directly to arrange this and update its status via the admin endpoints once actioned.</p>
         `,
       });
     } catch (err) {
       this.logger.warn(
         `[service-orders] ops notification email failed for ${order.reference}: ${(err as Error)?.message}`,
+      );
+    }
+  }
+
+  /**
+   * Confirms to the customer that their request was logged, so they
+   * aren't left wondering whether it went through with no payment
+   * screen to confirm it.
+   */
+  private async notifyCustomer(orderId: string): Promise<void> {
+    const order = await this.prisma.serviceOrder.findUnique({ where: { id: orderId } });
+    if (!order) return;
+
+    try {
+      const resend = new Resend(process.env.RESEND_API_KEY);
+      const from = process.env.RESEND_FROM ?? 'UMovingU <info@umovingu.io>';
+      await resend.emails.send({
+        from,
+        to: [order.contactEmail],
+        subject: `We've got your request - ${order.reference}`,
+        html: `
+          <p>Hi ${order.contactName},</p>
+          <p>Thanks for your ${order.section === 'searches' ? 'search' : 'survey'} request. We've logged it under reference <strong>${order.reference}</strong> and someone from the UMovingU team will be in touch shortly to help arrange it.</p>
+          <p><strong>What you requested:</strong><br>${this.itemsSummary(order).replace(/\n/g, '<br>')}</p>
+          <p><strong>Property:</strong> ${order.propertyAddress}, ${order.postcode}</p>
+          <p>No payment has been taken for this request.</p>
+          <p>Thanks,<br>The UMovingU team</p>
+        `,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `[service-orders] customer confirmation email failed for ${order.reference}: ${(err as Error)?.message}`,
       );
     }
   }

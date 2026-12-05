@@ -9,7 +9,6 @@ import {
 import Stripe from 'stripe';
 import { PrismaService } from '../prisma/prisma.service';
 import { captureException } from '../common/sentry';
-import { ServiceOrdersService } from '../service-orders/service-orders.service';
 
 // £99 in pence. Mirrored once so the create-intent + display copy never drift.
 export const PASSPORT_UNLOCK_AMOUNT_PENCE = 9900;
@@ -38,10 +37,7 @@ export class PaymentService {
   private readonly stripe: Stripe;
   private readonly logger = new Logger(PaymentService.name);
 
-  constructor(
-    private prisma: PrismaService,
-    private serviceOrders: ServiceOrdersService,
-  ) {
+  constructor(private prisma: PrismaService) {
     const key = process.env.STRIPE_SECRET_KEY;
     if (!key) throw new Error('STRIPE_SECRET_KEY is not set');
     this.stripe = new Stripe(key);
@@ -345,14 +341,11 @@ export class PaymentService {
     // write to the same PassportPayment table with the same status
     // lifecycle. Marketplace payments use their own metadata + their own
     // state machine — the umuType tag keeps the flows from cross-contaminating.
-    // 'service_order' (Searches/Surveys ordering) is forwarded to
-    // ServiceOrdersService, which owns that table's lifecycle.
+    // Searches/Surveys ordering no longer takes payment (client request,
+    // 2026-12-05 - see ServiceOrdersService), so there's no 'service_order'
+    // branch here any more.
     const intent = event.data.object as Stripe.PaymentIntent;
     const umuType = intent.metadata?.umuType;
-    if (umuType === 'service_order') {
-      await this.serviceOrders.handlePaymentEvent(event);
-      return { received: true };
-    }
     if (umuType !== 'passport_unlock' && umuType !== 'owner_claim') {
       return { received: true };
     }

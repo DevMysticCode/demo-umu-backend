@@ -45,8 +45,7 @@ function makeService() {
       updateMany: jest.fn(),
     },
   };
-  const serviceOrdersStub: any = { handlePaymentEvent: jest.fn() };
-  return { svc: new PaymentService(prismaStub, serviceOrdersStub), prismaStub };
+  return { svc: new PaymentService(prismaStub), prismaStub };
 }
 
 beforeAll(() => {
