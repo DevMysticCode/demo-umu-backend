@@ -362,4 +362,11 @@ export const TASK_ORDERS: Record<string, Record<string, number>> = {
   searches: {
     searches_review: 1,
   },
+  surveys: {
+    home_survey_level1: 1,
+    home_survey_level2: 2,
+    home_survey_level3: 3,
+    specialist_survey: 4,
+    property_valuation: 5,
+  },
 };
