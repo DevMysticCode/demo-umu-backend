@@ -372,6 +372,10 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     return this.prisma.passportPayment;
   }
 
+  get serviceOrder() {
+    return this.prisma.serviceOrder;
+  }
+
   get pushToken() {
     return this.prisma.pushToken;
   }

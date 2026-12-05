@@ -8,8 +8,8 @@ datasource db {
 }
 
 model User {
-  id                            String                 @id @default(uuid())
-  email                         String                 @unique
+  id                            String                   @id @default(uuid())
+  email                         String                   @unique
   password                      String
   // Set whenever the password changes (reset-password, change-password) —
   // read by JwtAuthGuard to reject any bearer token issued (JWT `iat`)
@@ -20,7 +20,7 @@ model User {
   // 2026-09-22, M1). Null means "never changed" - no token is rejected
   // on that basis alone.
   passwordChangedAt             DateTime?
-  refreshTokens                  RefreshToken[]
+  refreshTokens                 RefreshToken[]
   // No admin-role concept existed anywhere in this codebase before this -
   // every "admin" endpoint (maintenance, this app's own AdminModule, the
   // buyer-profile KYC review queue, verifier-api org onboarding) was
@@ -29,8 +29,8 @@ model User {
   // false; only ever flipped via the admin-secret-gated
   // POST /admin/users/:email/admin-role endpoint - there's still no
   // self-service way for a user to become an admin.
-  isAdmin                        Boolean                @default(false)
-  createdAt                     DateTime               @default(now())
+  isAdmin                       Boolean                  @default(false)
+  createdAt                     DateTime                 @default(now())
   dob                           DateTime?
   firstName                     String?
   gender                        String?
@@ -40,7 +40,7 @@ model User {
   // about identity verification. To gate on real KYC, check
   // `kycStatus === 'approved'` (use the isKycVerified() helper in
   // src/common/kyc.ts so the rule stays consistent across modules).
-  isVerified                    Boolean                @default(false)
+  isVerified                    Boolean                  @default(false)
   // Persona KYC — per-user, one-time. Once kycStatus is "approved" we skip
   // the KYC steps in the claim flow on every subsequent property claim.
   // `kycStatus === 'approved'` is the canonical "real identity verified"
@@ -62,22 +62,22 @@ model User {
   phone                         String?
   postcode                      String?
   avatarUrl                     String?
-  contactVisible                Boolean                @default(true)
-  pushNotifications             Boolean                @default(true)
-  emailNewsletter               Boolean                @default(true)
-  smsNotifications              Boolean                @default(false)
+  contactVisible                Boolean                  @default(true)
+  pushNotifications             Boolean                  @default(true)
+  emailNewsletter               Boolean                  @default(true)
+  smsNotifications              Boolean                  @default(false)
   // Denormalized running balance — always updated atomically alongside a
   // PointsLedgerEntry write (increment/decrement, never read-then-write),
   // so it can never drift from the ledger's own sum. See RewardsService.
-  rewardPointsBalance            Int                    @default(0)
+  rewardPointsBalance           Int                      @default(0)
   // Daily-activity streak — advanced by RewardsService.recordDailyActivity()
   // whenever the user answers a question (see QuestionService.answerQuestion).
   // lastActiveDate is truncated to UTC midnight so "same day" / "consecutive
   // day" comparisons are pure date math, no timezone drift.
-  currentStreak                  Int                    @default(0)
-  longestStreak                  Int                    @default(0)
-  lastActiveDate                 DateTime?
-  pointsLedger                   PointsLedgerEntry[]
+  currentStreak                 Int                      @default(0)
+  longestStreak                 Int                      @default(0)
+  lastActiveDate                DateTime?
+  pointsLedger                  PointsLedgerEntry[]
   stamps                        UserStamp[]
   passports                     Passport[]
   passportCollaborations        PassportCollaborator[]
@@ -87,8 +87,8 @@ model User {
   addresses                     UserAddress[]
   companies                     UserCompany[]
   solicitors                    UserSolicitor[]
-  collaboratorsAdded            UserCollaborator[]     @relation("CollaboratorOwner")
-  collaboratorOf                UserCollaborator[]     @relation("CollaboratorUser")
+  collaboratorsAdded            UserCollaborator[]       @relation("CollaboratorOwner")
+  collaboratorOf                UserCollaborator[]       @relation("CollaboratorUser")
   userDocuments                 UserDocument[]
   documentAccessGrants          DocumentAccessGrant[]
   wishlistedProperties          UserWishlist[]
@@ -101,15 +101,16 @@ model User {
   buyerProfile                  BuyerProfile?
   accessRequests                AccessRequest[] // OPDA verifier-API requests (Sprint 1)
   marketplaceJobs               MarketplaceJob[] // jobs this user has posted as a customer
-  marketplaceOffers             MarketplaceOffer[]     @relation("MarketplaceOfferSupplier") // offers this user has made as a supplier
-  marketplaceThreadsAsCustomer  MarketplaceThread[]    @relation("MarketplaceThreadCustomer")
-  marketplaceThreadsAsSupplier  MarketplaceThread[]    @relation("MarketplaceThreadSupplier")
-  marketplaceMessages           MarketplaceMessage[]   @relation("MarketplaceMessageSender")
-  marketplacePaymentsAsCustomer MarketplacePayment[]   @relation("MarketplacePaymentCustomer")
-  marketplacePaymentsAsSupplier MarketplacePayment[]   @relation("MarketplacePaymentSupplier")
-  marketplaceReviewsAuthored    MarketplaceReview[]    @relation("MarketplaceReviewFrom")
-  marketplaceReviewsReceived    MarketplaceReview[]    @relation("MarketplaceReviewTo")
+  marketplaceOffers             MarketplaceOffer[]       @relation("MarketplaceOfferSupplier") // offers this user has made as a supplier
+  marketplaceThreadsAsCustomer  MarketplaceThread[]      @relation("MarketplaceThreadCustomer")
+  marketplaceThreadsAsSupplier  MarketplaceThread[]      @relation("MarketplaceThreadSupplier")
+  marketplaceMessages           MarketplaceMessage[]     @relation("MarketplaceMessageSender")
+  marketplacePaymentsAsCustomer MarketplacePayment[]     @relation("MarketplacePaymentCustomer")
+  marketplacePaymentsAsSupplier MarketplacePayment[]     @relation("MarketplacePaymentSupplier")
+  marketplaceReviewsAuthored    MarketplaceReview[]      @relation("MarketplaceReviewFrom")
+  marketplaceReviewsReceived    MarketplaceReview[]      @relation("MarketplaceReviewTo")
   passportPayments              PassportPayment[]
+  serviceOrders                 ServiceOrder[]
   pushTokens                    PushToken[]
   captureEvents                 CaptureEvent[]
 
@@ -117,12 +118,12 @@ model User {
   // marketplace once its adapter migrates. Discriminated by
   // Conversation.context ('marketplace_job' | 'passport_match' |
   // 'property_enquiry').
-  conversationParticipations    ConversationParticipant[]
-  messagesSent                  Message[]                 @relation("MessageSender")
-  notifications                 Notification[]
-  notificationPreference        NotificationPreference?
-  viewingRequestsSent           ViewingRequest[]          @relation("ViewingRequestProposedBy")
-  viewingRequestsReceived       ViewingRequest[]          @relation("ViewingRequestInvited")
+  conversationParticipations ConversationParticipant[]
+  messagesSent               Message[]                 @relation("MessageSender")
+  notifications              Notification[]
+  notificationPreference     NotificationPreference?
+  viewingRequestsSent        ViewingRequest[]          @relation("ViewingRequestProposedBy")
+  viewingRequestsReceived    ViewingRequest[]          @relation("ViewingRequestInvited")
 
   // "Founding Homeowner" certificates — one per CLAIMED PROPERTY (not per
   // user), first 1M claims. A user who claims a second property earns a
@@ -131,12 +132,12 @@ model User {
   // gapless-enough, never-reused numbers without any app-level locking.
   // assignedAt is fixed at issuance and never touched again — the
   // certificate's "joined" date.
-  founderNumbers                 FounderNumber[]
+  founderNumbers FounderNumber[]
 
   // "Register your interest" onboarding step — one row per user, upserted
   // in place on every save (including edits from the member hub's "Manage
   // Interests"). See UserInterest below.
-  interest                        UserInterest?
+  interest UserInterest?
 }
 
 // Shared source of truth for the Founding Homeowner certificate — the
@@ -163,14 +164,14 @@ model FounderNumber {
 // selections didn't survive switching devices and no confirmation email
 // could be sent. One row per user, upserted on every save/edit.
 model UserInterest {
-  id           String   @id @default(uuid())
-  userId       String   @unique
-  interestIds  String[]
-  areas        String[]
-  emailOptIn   Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  interestIds String[]
+  areas       String[]
+  emailOptIn  Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model PushToken {
@@ -200,13 +201,13 @@ model PushToken {
 // future consumer (dashboard, CRM export) can read a single stream.
 model CaptureEvent {
   id         String   @id @default(uuid())
-  type       String   // 'grant_check' | 'match_request' | 'early_access'
-  source     String   // e.g. 'pathway.find_installers'
-  userId     String?  // null while the user is anonymous
-  propertyId String?  // context property when available
-  postcode   String?  // fallback for early-access without a property
-  contact    Json?    // { name, contact, consentToContact }
-  data       Json     // producer-specific payload (answers / measure / interests)
+  type       String // 'grant_check' | 'match_request' | 'early_access'
+  source     String // e.g. 'pathway.find_installers'
+  userId     String? // null while the user is anonymous
+  propertyId String? // context property when available
+  postcode   String? // fallback for early-access without a property
+  contact    Json? // { name, contact, consentToContact }
+  data       Json // producer-specific payload (answers / measure / interests)
   createdAt  DateTime @default(now())
 
   user     User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -235,22 +236,22 @@ model UserAddress {
 }
 
 model UserCompany {
-  id            String   @id @default(uuid())
+  id            String    @id @default(uuid())
   userId        String
   name          String
   address       String?
   companyNumber String?
   director      String?
-  createdAt     DateTime @default(now())
+  createdAt     DateTime  @default(now())
   // Companies House live verification — checked automatically whenever
   // companyNumber is set/changed. chStatus mirrors the CH API's own
   // company_status value (e.g. "active", "dissolved", "liquidation") so we
   // display it verbatim rather than reinterpreting it.
-  chStatus          String?
-  chCompanyName     String? // registered name per Companies House, for spotting mismatches
-  chVerifiedAt      DateTime?
-  chVerifyError     String? // e.g. "not found" — set when verification failed, cleared on success
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chStatus      String?
+  chCompanyName String? // registered name per Companies House, for spotting mismatches
+  chVerifiedAt  DateTime?
+  chVerifyError String? // e.g. "not found" — set when verification failed, cleared on success
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
@@ -271,7 +272,7 @@ model UserSolicitor {
 }
 
 model OtpCode {
-  id        String    @id @default(uuid())
+  id        String     @id @default(uuid())
   email     String
   code      String
   // What this code was issued for - SIGNUP codes (requestOtp, used by
@@ -283,7 +284,7 @@ model OtpCode {
   // within minutes anyway.
   purpose   OtpPurpose @default(SIGNUP)
   expiresAt DateTime
-  createdAt DateTime  @default(now())
+  createdAt DateTime   @default(now())
   // Failed-guess counter for THIS OTP row, incremented on every wrong-code
   // verify attempt. Previously the only defence was the 5 req/min/IP
   // throttle on the verify routes — a distributed attacker rotating
@@ -291,7 +292,7 @@ model OtpCode {
   // 2026-09-22, L1). Reset implicitly every time a fresh OTP is issued
   // (requestOtp/forgotPassword delete the old row and create a new one
   // with attempts=0).
-  attempts  Int       @default(0)
+  attempts  Int        @default(0)
 
   @@index([email])
 }
@@ -325,20 +326,20 @@ model UsedResetToken {
 // only its SHA-256 hash — so a DB read/leak doesn't hand out usable
 // credentials directly.
 model RefreshToken {
-  id         String    @id @default(uuid())
-  userId     String
-  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  tokenHash  String    @unique
-  expiresAt  DateTime
-  revokedAt  DateTime?
+  id                  String    @id @default(uuid())
+  userId              String
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash           String    @unique
+  expiresAt           DateTime
+  revokedAt           DateTime?
   // Set when this token is rotated out in favour of a newer one — lets a
   // reuse of an already-rotated token (a strong signal of theft) be told
   // apart from a token that was explicitly revoked (logout).
   replacedByTokenHash String?
-  createdAt  DateTime  @default(now())
-  lastUsedAt DateTime?
-  userAgent  String?
-  ip         String?
+  createdAt           DateTime  @default(now())
+  lastUsedAt          DateTime?
+  userAgent           String?
+  ip                  String?
 
   @@index([userId])
   @@index([expiresAt])
@@ -498,30 +499,30 @@ model PropertySearchLog {
 }
 
 model OwnershipVerification {
-  id                      String                      @id @default(uuid())
-  propertyId              String
-  userId                  String
-  status                  OwnershipVerificationStatus @default(SUBMITTED)
+  id                         String                      @id @default(uuid())
+  propertyId                 String
+  userId                     String
+  status                     OwnershipVerificationStatus @default(SUBMITTED)
   // How the user proved ownership — drives the partner round-trip behaviour.
   // null on legacy rows (pre-HomeScore-publish flow).
-  verificationMethod      String? // "photo-id" | "mortgage" | "open-banking"
-  submittedAt             DateTime                    @default(now())
-  verifiedAt              DateTime?
-  passportId              String?
+  verificationMethod         String? // "photo-id" | "mortgage" | "open-banking"
+  submittedAt                DateTime                    @default(now())
+  verifiedAt                 DateTime?
+  passportId                 String?
   // HM Land Registry — Online Owner Verification (Business Gateway) result.
   // Persisted so we can replay decisions, show match details on the claim
   // UI, and avoid re-charging HMLR for the same identity / property pair.
-  landRegistryMessageId   String?
-  landRegistryTitleNumber String?
-  landRegistryMatchResult String? // SINGLE_MATCH | MULTIPLE_MATCHES | NO_MATCHES
-  landRegistryRawResponse Json? // full parsed OVResult / OVRejection
-  landRegistryCheckedAt   DateTime?
+  landRegistryMessageId      String?
+  landRegistryTitleNumber    String?
+  landRegistryMatchResult    String? // SINGLE_MATCH | MULTIPLE_MATCHES | NO_MATCHES
+  landRegistryRawResponse    Json? // full parsed OVResult / OVRejection
+  landRegistryCheckedAt      DateTime?
   // Count of real (billed) HM Land Registry OOV calls made for this
   // property/user pair. Does NOT include the demo/test-stub bypass path
   // (see verifyOwnershipWithLandRegistry's BETA BYPASS branch), since that
   // never calls out to HMLR. Capped client-side at 3 — see
   // ATTEMPTS_EXHAUSTED on OwnershipVerificationStatus.
-  landRegistryCallCount   Int                         @default(0)
+  landRegistryCallCount      Int                         @default(0)
   // Snapshot of `user.kycStatus === 'approved'` taken the moment this claim
   // attempt called startVerification — i.e. BEFORE any fresh Persona flow
   // this attempt might trigger could complete. Read at owner-claim payment
@@ -529,7 +530,7 @@ model OwnershipVerification {
   // KYC+HMLR bundle (this claim is paying for a fresh KYC too). Must be a
   // point-in-time snapshot, not a live read of kycStatus, because by the
   // time payment happens kycStatus is always 'approved' either way.
-  kycAlreadyVerifiedAtStart Boolean?
+  kycAlreadyVerifiedAtStart  Boolean?
   // Mirrors kycAlreadyVerifiedAtStart, but for HMLR: true only when this
   // exact (property, user) pair already has a successful HM Land Registry
   // match from an earlier attempt (landRegistryMatchResult carries over
@@ -539,7 +540,7 @@ model OwnershipVerification {
   // three tiers: both already done is not expected to reach payment, HMLR
   // only, KYC only, or neither (full KYC+HMLR bundle).
   hmlrAlreadyVerifiedAtStart Boolean?
-  property                Property                    @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  property                   Property                    @relation(fields: [propertyId], references: [id], onDelete: Cascade)
 
   @@unique([propertyId, userId])
   @@index([propertyId])
@@ -584,30 +585,30 @@ model SectionTemplate {
 }
 
 model Passport {
-  id                String                   @id @default(uuid())
+  id                    String                       @id @default(uuid())
   // Address is no longer globally unique — the same property can host both a
   // SELLER and a LANDLORD passport when one was converted from the other.
-  addressLine1      String
-  postcode          String
-  ownerId           String
-  propertyId        String?
+  addressLine1          String
+  postcode              String
+  ownerId               String
+  propertyId            String?
   // Nullable: a property claim now takes payment before the owner picks
   // seller/landlord (see PassportService.createPassport/setPassportType),
   // so a PENDING_PAYMENT row can exist for a while with no type chosen yet.
   // Manual passports and landlord→seller converts still set this at
   // creation, same as before. Never null once status leaves PENDING_PAYMENT.
-  type              PassportType?
+  type                  PassportType?
   // True when the property is a House in Multiple Occupation (landlord only).
   // Drives whether PAT-testing and HMO-licence sections are seeded.
-  isHmo             Boolean                  @default(false)
+  isHmo                 Boolean                      @default(false)
   // Filled when this passport was created via the landlord → seller convert
   // flow. Lets us show "transferred from your letting passport" badges and
   // keep both passports linked.
-  convertedFromId   String?
-  convertedFrom     Passport?                @relation("PassportConverted", fields: [convertedFromId], references: [id])
-  convertedTo       Passport[]               @relation("PassportConverted")
-  status            PassportStatus           @default(IN_PROGRESS)
-  createdAt         DateTime                 @default(now())
+  convertedFromId       String?
+  convertedFrom         Passport?                    @relation("PassportConverted", fields: [convertedFromId], references: [id])
+  convertedTo           Passport[]                   @relation("PassportConverted")
+  status                PassportStatus               @default(IN_PROGRESS)
+  createdAt             DateTime                     @default(now())
   // Content-projection visibility ("Manage visibility" — client History
   // handoff, 2026-09-25, section 7): a standalone Private/Public switch,
   // deliberately independent of `status`/PUBLISHED above. `status` drives
@@ -617,28 +618,29 @@ model Passport {
   // need a real public/private projection of PUBLISHED-tier vault items,
   // reviewed and confirmed before it takes effect. Flipping one never
   // implies the other.
-  publicVisibility      Boolean              @default(false)
+  publicVisibility      Boolean                      @default(false)
   publicVisibilitySetAt DateTime?
   // Resume tracking — last task the owner / collaborator visited so the
   // "Pick up where you left off" button can route them straight back.
-  lastVisitedTaskId String?
-  lastVisitedAt     DateTime?
-  owner             User                     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  property          Property?                @relation(fields: [propertyId], references: [id])
-  sections          PassportSection[]
-  collaborators     PassportCollaborator[]
-  collaboratorInvites PassportCollaboratorInvite[]
-  collectionItems   PassportCollectionItem[]
-  buyerAccesses     BuyerPassportAccess[]
-  sharedLinks       SharedPassportLink[]
-  buyerNotes        BuyerNote[]
-  activities        PassportActivity[]
-  passportPayments  PassportPayment[]
-  founderNumber     FounderNumber?
-  events            PassportEvent[]
-  actions           PassportAction[]
-  pathwayJourneys   PathwayJourney[]
-  userDocuments     UserDocument[]
+  lastVisitedTaskId     String?
+  lastVisitedAt         DateTime?
+  owner                 User                         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  property              Property?                    @relation(fields: [propertyId], references: [id])
+  sections              PassportSection[]
+  collaborators         PassportCollaborator[]
+  collaboratorInvites   PassportCollaboratorInvite[]
+  collectionItems       PassportCollectionItem[]
+  buyerAccesses         BuyerPassportAccess[]
+  sharedLinks           SharedPassportLink[]
+  buyerNotes            BuyerNote[]
+  activities            PassportActivity[]
+  passportPayments      PassportPayment[]
+  serviceOrders         ServiceOrder[]
+  founderNumber         FounderNumber?
+  events                PassportEvent[]
+  actions               PassportAction[]
+  pathwayJourneys       PathwayJourney[]
+  userDocuments         UserDocument[]
 
   // One passport per (owner, property, type) — prevents the same user
   // accidentally creating two seller passports on the same property, while
@@ -684,21 +686,21 @@ model PassportCollaborator {
   // PassportService.checkUserAccess). Null role/sectionKeys preserves that
   // exact existing behaviour for every collaborator row created before this
   // field existed, so this is additive, not a breaking migration.
-  role         String? // e.g. "Solicitor / Conveyancer", "Estate agent", "Co-owner", "Surveyor", "Buyer", "Other" — display only today
-  sectionKeys  Json? // null = full access (today's default behaviour); otherwise an array of SectionTemplate.key values this collaborator may see
+  role           String? // e.g. "Solicitor / Conveyancer", "Estate agent", "Co-owner", "Surveyor", "Buyer", "Other" — display only today
+  sectionKeys    Json? // null = full access (today's default behaviour); otherwise an array of SectionTemplate.key values this collaborator may see
   // Drill-down from sectionKeys (Add Collaborator "Section details" step,
   // client prototype, 8 Oct 2026) - { [sectionKey]: taskKey[] }. A section
   // key present here narrows that section to only the listed tasks; a
   // section key granted via sectionKeys but absent here keeps full access
   // to all its tasks (today's behaviour, and every row created before this
   // field existed). Irrelevant when sectionKeys is null (whole-passport access).
-  taskKeys     Json?
+  taskKeys       Json?
   // Restricted by default (fixed per security retest finding P4) — a
   // collaborator must be explicitly granted history access, not opted out
   // of it. Rows created before this default changed keep whatever value
   // they already have; this only affects new collaborator inserts that
   // don't pass historyAccess explicitly.
-  historyAccess Boolean @default(false)
+  historyAccess  Boolean   @default(false)
   // Added for the Add Collaborator feature (client handoff, 2 Oct 2026):
   // "view" (read-only, today's implicit default — preserved for every row
   // created before this field existed), "view_add" (can add new
@@ -707,15 +709,15 @@ model PassportCollaborator {
   // information THEY added, never someone else's). Not yet enforced on
   // every write path — see QuestionService.answerQuestion for where it is
   // enforced today; enforcing it on documents/vault writes is a follow-up.
-  permission      String?   @default("view")
+  permission     String?   @default("view")
   // How long this grant lasts: "until_removed" (today's only real
   // behaviour — expiresAt stays null), "until_completion" (intent only for
   // now — nothing currently revokes access automatically when the
   // passport is marked complete/published; a scheduled sweep or a check at
   // publish time is a follow-up), or "specific_date" (expiresAt is the
   // actual cutoff, already enforced wherever expiresAt is checked).
-  accessDuration  String?   @default("until_removed")
-  expiresAt    DateTime?
+  accessDuration String?   @default("until_removed")
+  expiresAt      DateTime?
 
   @@unique([passportId, userId])
   @@index([passportId])
@@ -928,10 +930,10 @@ enum PassportEventVisibility {
 // mapped accurately" yet and needs legal/content review; this table is the
 // engine, not the content.
 model PassportRule {
-  id          String  @id @default(uuid())
-  ruleKey     String // stable human-referenceable key, e.g. "windows_fensa_evidence"
-  version     Int     @default(1)
-  enabled     Boolean @default(true)
+  id           String  @id @default(uuid())
+  ruleKey      String // stable human-referenceable key, e.g. "windows_fensa_evidence"
+  version      Int     @default(1)
+  enabled      Boolean @default(true)
   jurisdiction String? // null = all jurisdictions
 
   // Question(s) this rule watches — QuestionTemplate.id values.
@@ -942,18 +944,18 @@ model PassportRule {
   // without a schema change per new condition shape.
   conditionExpression String
 
-  severity             String
-  userTitle            String
-  userExplanation      String
-  followUpQuestionIds  Json?
-  acceptedEvidenceTypes Json?
-  suggestedSteps       Json?
-  actionType           String?
-  professionalReviewFlag Boolean @default(false)
-  sourceReference      String?
-  contentReviewedAt    DateTime?
+  severity               String
+  userTitle              String
+  userExplanation        String
+  followUpQuestionIds    Json?
+  acceptedEvidenceTypes  Json?
+  suggestedSteps         Json?
+  actionType             String?
+  professionalReviewFlag Boolean   @default(false)
+  sourceReference        String?
+  contentReviewedAt      DateTime?
 
-  createdAt DateTime @default(now())
+  createdAt DateTime         @default(now())
   actions   PassportAction[]
 
   @@unique([ruleKey, version])
@@ -977,10 +979,10 @@ model PassportAction {
 
   status PassportActionStatus @default(OPEN)
 
-  title           String
-  explanation     String
-  suggestedSteps  Json?
-  severity        String?
+  title          String
+  explanation    String
+  suggestedSteps Json?
+  severity       String?
 
   linkedQuestionId String?
   linkedAnswerRef  Json?
@@ -1008,7 +1010,7 @@ enum PassportActionStatus {
 // view" are real, retrievable states rather than silent overwrites/deletes
 // (documents.service.ts previously did a hard delete with zero retention).
 model DocumentVersion {
-  id         String   @id @default(uuid())
+  id         String                @id @default(uuid())
   documentId String // UserDocument.id — the lineage anchor, kept even after the current doc is removed
   version    Int
   fileUrl    String
@@ -1016,7 +1018,7 @@ model DocumentVersion {
   mimeType   String?
   name       String?
   action     DocumentVersionAction
-  createdAt  DateTime @default(now())
+  createdAt  DateTime              @default(now())
   createdBy  String? // userId
 
   @@index([documentId, version])
@@ -1034,7 +1036,7 @@ enum DocumentVersionAction {
 // balance-snapshot and a DB-level idempotency key PassportActivity doesn't
 // need. See RewardsService for the only code that should ever write here.
 model PointsLedgerEntry {
-  id                 String   @id @default(uuid())
+  id                 String            @id @default(uuid())
   userId             String
   type               String // QUESTION_ANSWERED | REDEEMED | ADJUSTED | <RewardAction.actionKey>
   amount             Int // signed: positive = credit, negative = debit
@@ -1044,7 +1046,7 @@ model PointsLedgerEntry {
   // Re-submitting the same answer can never insert a second award, even
   // under a race/double-click. Postgres allows multiple NULLs under a
   // unique constraint, so REDEEMED/ADJUSTED rows leave this null freely.
-  passportQuestionId String?  @unique
+  passportQuestionId String?           @unique
   // General-purpose idempotency guard for every non-question award (see
   // RewardsService.award()). subjectId is whatever the action is scoped to
   // (a passportId, propertyId, userId-again for a pure account-level action,
@@ -1069,8 +1071,8 @@ model PointsLedgerEntry {
   // idempotency but is excluded from rewardPointsBalance until confirmed.
   status             LedgerEntryStatus @default(CONFIRMED)
   metadata           Json? // { sectionKey?, questionTemplateId?, redemptionContext?, ... }
-  createdAt          DateTime @default(now())
-  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt          DateTime          @default(now())
+  user               User              @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, actionKey, subjectId])
   @@index([userId, createdAt])
@@ -1096,43 +1098,43 @@ enum JourneyType {
 // RewardsService.award() looks a row up by actionKey at award time rather
 // than having point values hard-coded per call site.
 model RewardAction {
-  id                   String       @id @default(uuid())
-  actionKey            String       @unique // e.g. "OWNERSHIP_VERIFIED", "BUYER_PASSPORT_READY"
+  id                   String      @id @default(uuid())
+  actionKey            String      @unique // e.g. "OWNERSHIP_VERIFIED", "BUYER_PASSPORT_READY"
   journeyType          JourneyType
   label                String // human-readable name, for admin/reporting only
   points               Int
   stampKey             String? // StampDefinition.key to mint alongside this award, if any
-  firstTimeOnly        Boolean      @default(true)
-  verificationRequired Boolean      @default(false) // awarded PENDING, confirmed by a separate step
-  active               Boolean      @default(true)
+  firstTimeOnly        Boolean     @default(true)
+  verificationRequired Boolean     @default(false) // awarded PENDING, confirmed by a separate step
+  active               Boolean     @default(true)
   description          String?
-  createdAt            DateTime     @default(now())
-  updatedAt            DateTime     @updatedAt
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
 }
 
 // Collectible milestone — deliberately separate from points/currency.
 // Config row (definition) + UserStamp (an actual earned instance) below.
 model StampDefinition {
-  id          String      @id @default(uuid())
-  key         String      @unique // e.g. "IDENTITY_VERIFIED", "PASSPORT_COMPLETE"
-  journeyType JourneyType
-  title       String
+  id             String      @id @default(uuid())
+  key            String      @unique // e.g. "IDENTITY_VERIFIED", "PASSPORT_COMPLETE"
+  journeyType    JourneyType
+  title          String
   // Achievement-celebration copy (PassportAchievement component) — kept
   // here rather than hardcoded per-achievement on the frontend so new
   // stamps can ship without a client release.
   subtitle       String? // one-line "You've confirmed who you are." style hook
   description    String? // body paragraph
   checklistItems Json? // string[] — "✓ Identity check complete" style lines
-  iconAsset   String? // path under /op-icons, matches the frontend's existing icon-reuse convention
-  tier        Int?        @default(1) // for future rarity/visual ordering only
+  iconAsset      String? // path under /op-icons, matches the frontend's existing icon-reuse convention
+  tier           Int?        @default(1) // for future rarity/visual ordering only
   // UMU Stamp Reward System V1 grouping — CORE | TA6 | TA10 | SEARCHES |
   // LEASEHOLD, matches the client spec's own section headings. Null for
   // the earlier (pre-V1) stamps (Passport Complete, Move Ready, Buyer/
   // Tenant Ready) that sit outside this spec as their own tier.
-  category    String?
-  active      Boolean     @default(true)
-  createdAt   DateTime    @default(now())
-  userStamps  UserStamp[]
+  category       String?
+  active         Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  userStamps     UserStamp[]
 }
 
 enum StampVerificationStatus {
@@ -1141,35 +1143,35 @@ enum StampVerificationStatus {
 }
 
 model UserStamp {
-  id                String          @id @default(uuid())
-  userId            String
-  stampDefinitionId String
-  passportId        String? // which Passport this stamp was earned on, if scoped
-  propertyId        String?
-  awardedAt         DateTime        @default(now())
+  id                    String                  @id @default(uuid())
+  userId                String
+  stampDefinitionId     String
+  passportId            String? // which Passport this stamp was earned on, if scoped
+  propertyId            String?
+  awardedAt             DateTime                @default(now())
   // Denormalized snapshot of RewardAction.points at mint time, so the
   // PassportAchievement celebration payload needs zero extra joins.
-  pointsAwarded     Int?
+  pointsAwarded         Int?
   // Null = not yet shown to the user via the PassportAchievement
   // celebration. Set once acknowledged (POST /rewards/stamps/:id/celebrate).
   // The award flow that mints this row is always fire-and-forget from an
   // HTTP response's perspective, so the frontend discovers new stamps by
   // polling this field rather than via an inline API response.
-  celebratedAt      DateTime?
+  celebratedAt          DateTime?
   // UMU Stamp Reward System V1 — every stamp is minted straight into
   // EARNED (no verification workflow exists yet); VERIFIED is a real
   // state the schema supports for when one gets built, not something
   // anything transitions into today.
-  verificationStatus StampVerificationStatus @default(EARNED)
+  verificationStatus    StampVerificationStatus @default(EARNED)
   // What actually satisfied this stamp — e.g. "TASK:services:electricity"
   // or "GROUP:leasehold:documents:order=1" — see stamp-catalogue.ts. Kept
   // for audit/debugging since a stamp's trigger can span several tasks.
-  triggerEvent      String?
+  triggerEvent          String?
   // QuestionAnswer ids that supplied the evidence for this stamp, so the
   // stamp can link back to what was actually uploaded.
   supportingDocumentIds Json? // string[]
-  user              User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  stampDefinition   StampDefinition @relation(fields: [stampDefinitionId], references: [id])
+  user                  User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stampDefinition       StampDefinition         @relation(fields: [stampDefinitionId], references: [id])
 
   @@unique([userId, stampDefinitionId, passportId])
   @@index([userId])
@@ -1191,7 +1193,7 @@ model RewardCatalogueItem {
 }
 
 model QuestionTemplate {
-  id                  String             @id @default(uuid())
+  id                  String                  @id @default(uuid())
   sectionKey          String
   taskKey             String
   title               String
@@ -1226,9 +1228,9 @@ model QuestionTemplate {
   otherPlaceholder    String?
   points              Int
   order               Int
-  createdAt           DateTime           @default(now())
+  createdAt           DateTime                @default(now())
   passportQuestions   PassportQuestion[]
-  sectionTemplate     SectionTemplate    @relation(fields: [sectionKey], references: [key])
+  sectionTemplate     SectionTemplate         @relation(fields: [sectionKey], references: [key])
   sourceMappings      QuestionSourceMapping[]
 
   @@index([sectionKey, taskKey])
@@ -1262,8 +1264,8 @@ model QuestionTemplate {
 // exact title matching on import; anything left unmapped just means that
 // question's guidance can't attach to the live app yet until confirmed here.
 model QuestionSourceMapping {
-  id                     String    @id @default(uuid())
-  sourceParagraph        Int       @unique
+  id                     String            @id @default(uuid())
+  sourceParagraph        Int               @unique
   sourceQuestionId       Int? // 1-278 from the workbook's Mapping tab; null for child prompts, which aren't in that tab
   section                String
   sourceQuestionText     String
@@ -1286,8 +1288,8 @@ model QuestionSourceMapping {
   // live form; null for every main question and any child the pack left
   // unconditional.
   recommendedCondition   Json?
-  createdAt              DateTime  @default(now())
-  updatedAt              DateTime  @updatedAt
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
 
   @@index([liveQuestionTemplateId])
 }
@@ -1299,7 +1301,7 @@ model QuestionSourceMapping {
 // node (by source_paragraph); two "worked flow" example nodes reference a
 // synthetic_id placeholder instead, with no real node behind it yet.
 model QuestionAnswerGuidance {
-  id                    String    @id @default(uuid())
+  id                    String   @id @default(uuid())
   sourceParagraph       Int
   parentSourceParagraph Int?
   nodeType              String // "main" | "child"
@@ -1324,12 +1326,12 @@ model QuestionAnswerGuidance {
   // one to render from going forward since it preserves every outcome's
   // full body text, not just a title (the pack's own requirement).
   panel                 Json?
-  status                String    @default("draft") // draft | conveyancer_reviewed | live
+  status                String   @default("draft") // draft | conveyancer_reviewed | live
   blockReason           String?
   sourceFileVersion     String
-  contentVersion        Int       @default(1)
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
+  contentVersion        Int      @default(1)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
 
   @@unique([sourceParagraph, answerValue])
   @@index([sourceParagraph])
@@ -1341,7 +1343,7 @@ model QuestionAnswerGuidance {
 // normalised into rows, since this is edited as a whole document on each
 // client revision, never queried step-by-step.
 model ResolutionPathway {
-  id                String    @id // "P01".."P38"
+  id                String                @id // "P01".."P38"
   name              String
   issue             String
   whyItMatters      String
@@ -1353,13 +1355,13 @@ model ResolutionPathway {
   handover          Json? // Option[]: {name, what, time, notes}
   stopPoint         String?
   toValidate        String?
-  status            String    @default("draft") // draft | conveyancer_reviewed | live
+  status            String                @default("draft") // draft | conveyancer_reviewed | live
   validatedBy       String?
   validatedOn       DateTime?
-  contentVersion    Int       @default(1)
+  contentVersion    Int                   @default(1)
   sourceFileVersion String
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
   questionLinks     PathwayQuestionLink[]
   journeys          PathwayJourney[]
 }
@@ -1400,9 +1402,9 @@ model PathwayJourney {
   contentVersion            Int
   currentStepId             String
   stepAnswers               Json // [{stepId, answerLabel, evidenceFileUrls, timestamp}]
-  status                    String    @default("IN_PROGRESS") // IN_PROGRESS | RESOLVED | CHECK | FLAG | ESCALATE
-  startedAt                 DateTime  @default(now())
-  updatedAt                 DateTime  @updatedAt
+  status                    String            @default("IN_PROGRESS") // IN_PROGRESS | RESOLVED | CHECK | FLAG | ESCALATE
+  startedAt                 DateTime          @default(now())
+  updatedAt                 DateTime          @updatedAt
   completedAt               DateTime?
 
   @@index([passportId])
@@ -1636,16 +1638,16 @@ model DocumentAccessGrant {
 // Exactly one of sharedPassportLinkId/buyerPassportAccessId, and exactly
 // one of questionAnswerId/userDocumentId, is set per row.
 model ShareManifestDocument {
-  id                     String               @id @default(uuid())
-  sharedPassportLinkId   String?
-  buyerPassportAccessId  String?
-  questionAnswerId       String?
-  userDocumentId         String?
-  createdAt              DateTime             @default(now())
-  sharedPassportLink     SharedPassportLink?  @relation(fields: [sharedPassportLinkId], references: [id], onDelete: Cascade)
-  buyerPassportAccess    BuyerPassportAccess? @relation(fields: [buyerPassportAccessId], references: [id], onDelete: Cascade)
-  questionAnswer         QuestionAnswer?      @relation(fields: [questionAnswerId], references: [id], onDelete: Cascade)
-  userDocument           UserDocument?        @relation(fields: [userDocumentId], references: [id], onDelete: Cascade)
+  id                    String               @id @default(uuid())
+  sharedPassportLinkId  String?
+  buyerPassportAccessId String?
+  questionAnswerId      String?
+  userDocumentId        String?
+  createdAt             DateTime             @default(now())
+  sharedPassportLink    SharedPassportLink?  @relation(fields: [sharedPassportLinkId], references: [id], onDelete: Cascade)
+  buyerPassportAccess   BuyerPassportAccess? @relation(fields: [buyerPassportAccessId], references: [id], onDelete: Cascade)
+  questionAnswer        QuestionAnswer?      @relation(fields: [questionAnswerId], references: [id], onDelete: Cascade)
+  userDocument          UserDocument?        @relation(fields: [userDocumentId], references: [id], onDelete: Cascade)
 
   @@index([sharedPassportLinkId])
   @@index([buyerPassportAccessId])
@@ -1954,11 +1956,11 @@ model BuyerNote {
 // shared with sellers / agents / solicitors. Distinct from Passport (seller/owner
 // document) and BuyerPassportAccess (buyer's purchased access to a seller's passport).
 model BuyerProfile {
-  id                     String              @id @default(uuid())
-  userId                 String              @unique
-  user                   User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                      String              @id @default(uuid())
+  userId                  String              @unique
+  user                    User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   // Public reference — short, URL-safe code shown on shared profile (e.g. "K3M9X2").
-  publicRef              String?             @unique
+  publicRef               String?             @unique
   // Tier — no free tier: "Identity Verified" (£19.99) is the only
   // purchasable tier, via VERIFIED. "UNVERIFIED" is the pre-payment default,
   // not a selectable tier — see ALLOWED_TIERS in buyer-profile.service.ts.
@@ -1966,59 +1968,59 @@ model BuyerProfile {
   tierPaidAt              DateTime?
   tierPaymentId           String? // Stripe PaymentIntent id (£19.99 paid for Verified)
   // Step 1: ID
-  idDocumentType         String? // "passport" | "drivingLicence" | "nationalId"
-  idDocumentUrl          String?
-  idVerified             Boolean             @default(false)
+  idDocumentType          String? // "passport" | "drivingLicence" | "nationalId"
+  idDocumentUrl           String?
+  idVerified              Boolean             @default(false)
   // Phase 2 (Persona) — populated by the KYC webhook.
-  idVerificationProvider String? // "persona"
-  idVerificationId       String?
-  idVerifiedAt           DateTime?
+  idVerificationProvider  String? // "persona"
+  idVerificationId        String?
+  idVerifiedAt            DateTime?
   // Step 2: Funds
-  fundsType              String? // "mortgage" | "cash" | "help"
-  fundsAmount            Int? // max budget in GBP
-  fundsDocumentUrl       String?
+  fundsType               String? // "mortgage" | "cash" | "help"
+  fundsAmount             Int? // max budget in GBP
+  fundsDocumentUrl        String?
   // "pending" once a document is uploaded, "approved"/"rejected" once an
   // admin has reviewed it via the maintenance review queue. null = nothing
   // uploaded yet. fundsVerified (below) only ever flips true on approval —
   // the UI used to show "✓ VERIFIED" the moment a user merely SELECTED a
   // funds type (no document, no review at all), which was a false claim.
-  fundsReviewStatus      String?
-  fundsVerified          Boolean             @default(false)
+  fundsReviewStatus       String?
+  fundsVerified           Boolean             @default(false)
   // Phase 3 (Armalytix/TrueLayer) — mock-shaped fields persisted from day 1.
-  fundsProvider          String? // "armalytix" | "truelayer" | "mock"
-  fundsVerificationId    String?
-  fundsVerifiedAt        DateTime?
-  fundsAmountVerified    Int? // £ confirmed by open-banking pass
-  amlStatus              String? // "CLEAR" | "FLAG" | "PENDING"
-  affordabilityScore     Int? // 0–100
-  sourceOfFundsJson      Json? // breakdown rows
+  fundsProvider           String? // "armalytix" | "truelayer" | "mock"
+  fundsVerificationId     String?
+  fundsVerifiedAt         DateTime?
+  fundsAmountVerified     Int? // £ confirmed by open-banking pass
+  amlStatus               String? // "CLEAR" | "FLAG" | "PENDING"
+  affordabilityScore      Int? // 0–100
+  sourceOfFundsJson       Json? // breakdown rows
   // Mortgage Agreement in Principle — same upload + admin-review shape as
   // Proof of Funds above.
-  mortgageAipUrl         String?
+  mortgageAipUrl          String?
   mortgageAipReviewStatus String?
-  mortgageAipVerified    Boolean             @default(false)
-  mortgageAipVerifiedAt  DateTime?
+  mortgageAipVerified     Boolean             @default(false)
+  mortgageAipVerifiedAt   DateTime?
   // Step 3: Chain
-  chainPosition          String? // "ftb" | "selling" | "sold" | "renting"
+  chainPosition           String? // "ftb" | "selling" | "sold" | "renting"
   // Step 4: Solicitor + timeline + property type
-  solicitorStatus        String? // "yes" | "looking" | "notsure"
-  timeline               String? // "asap" | "3m" | "6m" | "flex"
-  propertyType           String? // "house" | "flat" | "newBuild" | "any"
+  solicitorStatus         String? // "yes" | "looking" | "notsure"
+  timeline                String? // "asap" | "3m" | "6m" | "flex"
+  propertyType            String? // "house" | "flat" | "newBuild" | "any"
   // Step 5: Statement
-  statement              String?
+  statement               String?
   // Digital signature (canvas PNG data URL OR typed name).
-  signatureData          String? // base64 data URL when canvas-drawn
-  signedName             String? // populated when user typed their name instead
-  signedAt               DateTime?
+  signatureData           String? // base64 data URL when canvas-drawn
+  signedName              String? // populated when user typed their name instead
+  signedAt                DateTime?
   // Meta
-  completedSteps         Int                 @default(0) // 1-5
-  published              Boolean             @default(false)
-  publishedAt            DateTime?
+  completedSteps          Int                 @default(0) // 1-5
+  published               Boolean             @default(false)
+  publishedAt             DateTime?
   // Strength score (0–100) computed server-side on every upsert.
-  strengthScore          Int                 @default(0)
-  createdAt              DateTime            @default(now())
-  updatedAt              DateTime            @updatedAt
-  shares                 BuyerProfileShare[]
+  strengthScore           Int                 @default(0)
+  createdAt               DateTime            @default(now())
+  updatedAt               DateTime            @updatedAt
+  shares                  BuyerProfileShare[]
 }
 
 // ── Buyer Profile External API (OPDA / PDTF Sprint 1) ───────────────────────
@@ -2081,9 +2083,9 @@ model AccessRequest {
 }
 
 model AccessGrant {
-  id        String        @id @default(uuid())
-  requestId String        @unique
-  request   AccessRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  id                   String        @id @default(uuid())
+  requestId            String        @unique
+  request              AccessRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
   // Was a bare `accessToken String @unique` holding the bearer token in
   // plaintext - a DB read/leak would hand out directly-usable tokens
   // (security review 2026-09-22, L3). accessTokenHash is what every
@@ -2094,16 +2096,16 @@ model AccessGrant {
   // value can be recovered from, needed because getRequestStatus() re-serves
   // the real token to its legitimate holder on every status poll, not just
   // once at grant time.
-  accessTokenHash      String  @unique
+  accessTokenHash      String        @unique
   accessTokenEncrypted String
-  refreshToken         String? @unique // optional, Sprint 2 OAuth
+  refreshToken         String?       @unique // optional, Sprint 2 OAuth
   scopes               String[] // approved scopes (subset of request)
-  expiresAt    DateTime // grant TTL — max 30 days
-  revokedAt    DateTime? // buyer-revocable at any time
-  createdAt    DateTime      @default(now())
-  lastUsedAt   DateTime?
-  useCount     Int           @default(0)
-  logs         AccessLog[]
+  expiresAt            DateTime // grant TTL — max 30 days
+  revokedAt            DateTime? // buyer-revocable at any time
+  createdAt            DateTime      @default(now())
+  lastUsedAt           DateTime?
+  useCount             Int           @default(0)
+  logs                 AccessLog[]
 
   @@index([accessTokenHash])
 }
@@ -2298,19 +2300,19 @@ model MarketplaceMessage {
 // ─────────────────────────────────────────────────────────────────────
 
 model Conversation {
-  id            String   @id @default(uuid())
+  id            String    @id @default(uuid())
   // What the conversation is about. Determines how contextId is
   // interpreted downstream — 'marketplace_job' → MarketplaceJob.id,
   // 'passport_match' → Passport.id (matched-buyer thread),
   // 'property_enquiry' → Property.id (replaces "tap the owner").
   context       String
   contextId     String
-  createdAt     DateTime @default(now())
+  createdAt     DateTime  @default(now())
   // Denormalised for cheap inbox sort — updated on every message insert.
   lastMessageAt DateTime?
 
-  participants ConversationParticipant[]
-  messages     Message[]
+  participants    ConversationParticipant[]
+  messages        Message[]
   viewingRequests ViewingRequest[]
 
   @@index([context, contextId])
@@ -2327,7 +2329,7 @@ model ConversationParticipant {
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   // Role hint for UI (which side of the thread you're on). Optional but
   // avoids re-deriving from context on every render.
-  role           String?      // 'owner' | 'buyer' | 'supplier' | 'customer'
+  role           String? // 'owner' | 'buyer' | 'supplier' | 'customer'
   lastReadAt     DateTime?
   mutedAt        DateTime?
   joinedAt       DateTime     @default(now())
@@ -2370,7 +2372,7 @@ model Notification {
   // path so the Capacitor deep-link handler and the web-app router both
   // resolve it the same way (e.g. '/inbox/<conversationId>').
   actionUrl  String
-  entityType String?  // 'conversation' | 'viewing' | 'passport' | 'property'
+  entityType String? // 'conversation' | 'viewing' | 'passport' | 'property'
   entityId   String?
   readAt     DateTime?
   createdAt  DateTime  @default(now())
@@ -2392,13 +2394,13 @@ model NotificationPreference {
 }
 
 model ViewingRequest {
-  id             String    @id @default(uuid())
+  id             String        @id @default(uuid())
   propertyId     String
-  property       Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  property       Property      @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   proposedById   String
-  proposedBy     User      @relation("ViewingRequestProposedBy", fields: [proposedById], references: [id])
+  proposedBy     User          @relation("ViewingRequestProposedBy", fields: [proposedById], references: [id])
   invitedUserId  String
-  invitedUser    User      @relation("ViewingRequestInvited", fields: [invitedUserId], references: [id])
+  invitedUser    User          @relation("ViewingRequestInvited", fields: [invitedUserId], references: [id])
   // Every viewing request is anchored to a Conversation so the seller
   // and buyer can chat around the arrangement without leaving the
   // proposal. Nullable so we can create the request first, then attach
@@ -2407,9 +2409,9 @@ model ViewingRequest {
   conversation   Conversation? @relation(fields: [conversationId], references: [id])
   // [{ startISO, endISO, label? }, …] — 1-5 proposed slots.
   slots          Json
-  status         String    @default("pending")  // 'pending' | 'accepted' | 'declined' | 'rescheduled'
+  status         String        @default("pending") // 'pending' | 'accepted' | 'declined' | 'rescheduled'
   chosenSlot     Json?
-  createdAt      DateTime  @default(now())
+  createdAt      DateTime      @default(now())
   respondedAt    DateTime?
 
   @@index([propertyId])
@@ -2456,7 +2458,7 @@ model MarketplacePayment {
   // /marketplace/upload-photo. Either party can add (customer for
   // "before/during", supplier for "after / completion"). Used by the
   // contract screen's evidence section and any future dispute flow.
-  evidencePhotos        String[]         @default([])
+  evidencePhotos String[] @default([])
 
   @@index([customerId])
   @@index([supplierId])
@@ -2473,16 +2475,16 @@ model MarketplacePayment {
 // table later.
 // ─────────────────────────────────────────────────────────────────────
 model MarketplaceReview {
-  id         String         @id @default(uuid())
-  jobId      String
-  job        MarketplaceJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  fromUserId String // the reviewer
-  fromUser   User           @relation("MarketplaceReviewFrom", fields: [fromUserId], references: [id])
-  toUserId   String // the user being reviewed
-  toUser     User           @relation("MarketplaceReviewTo", fields: [toUserId], references: [id])
-  direction  String // 'customer_to_supplier' | 'supplier_to_customer'
-  rating     Int // 1..5
-  body       String?
+  id            String         @id @default(uuid())
+  jobId         String
+  job           MarketplaceJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  fromUserId    String // the reviewer
+  fromUser      User           @relation("MarketplaceReviewFrom", fields: [fromUserId], references: [id])
+  toUserId      String // the user being reviewed
+  toUser        User           @relation("MarketplaceReviewTo", fields: [toUserId], references: [id])
+  direction     String // 'customer_to_supplier' | 'supplier_to_customer'
+  rating        Int // 1..5
+  body          String?
   // Per-dimension scores (1..5) — UI surfaces these as sliders. Nullable
   // so suppliers reviewing customers can leave them blank without us
   // baking the same four labels into both directions.
@@ -2493,8 +2495,8 @@ model MarketplaceReview {
   // Short praise tags (e.g. "Left it spotless"). Stored as a string
   // array so we don't need a join table for what's essentially a list
   // of UI chip selections.
-  tags       String[]       @default([])
-  createdAt  DateTime       @default(now())
+  tags          String[]       @default([])
+  createdAt     DateTime       @default(now())
 
   @@unique([jobId, fromUserId])
   @@index([toUserId])
@@ -2531,6 +2533,66 @@ model PassportPayment {
   @@index([status])
 }
 
+// ── Searches & Surveys ordering (client prototype, 2026-12-05) ─────────
+// Lets an owner order a real HM Land Registry / environmental "search" or a
+// RICS-style home "survey" from inside the Searches/Surveys passport
+// sections, instead of only uploading a report they already hold. Catalogue
+// pricing lives in service-order-catalogue.ts (backend) and is mirrored in
+// each frontend's composable — NOT modelled in the DB, since it's a small
+// fixed price list, not user-editable data.
+//
+// No live supplier (tmgroup/Houzecheck-style) integration exists yet, so an
+// order here is real money (Stripe) but manual fulfilment: ServiceOrderService
+// emails the ops team on every paid/quote-requested order, and the order's
+// `status` is advanced by staff (via the maintenance admin endpoints), not by
+// any automated supplier webhook.
+model ServiceOrder {
+  id         String   @id @default(uuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  passportId String
+  passport   Passport @relation(fields: [passportId], references: [id], onDelete: Cascade)
+
+  // 'searches' | 'surveys' — which passport section this order was placed
+  // from; drives which catalogue + which section the fulfilled report
+  // eventually attaches back to.
+  section String
+
+  // Snapshot of the catalogue items selected at order time (id, name,
+  // pricePence|null) — never re-read live from the catalogue file later, so
+  // a future price change can't retroactively alter a placed order's total.
+  items Json
+
+  // Sum of the priced items' pricePence (quote-only items contribute 0).
+  // `quoteOnly` is true only when EVERY selected item has no fixed price
+  // (currently just the Specialist survey) — a mixed basket is never
+  // quote-only, it's charged for its priced items.
+  totalAmountPence Int
+  quoteOnly        Boolean @default(false)
+
+  propertyAddress         String
+  postcode                String
+  purpose                 String // "Understand my home" / "Preparing to sell" / etc, free text
+  accessPreferences       String? // surveys only — free text, no scheduling system yet
+  specialIssueDescription String? // required only when the Specialist survey item is selected
+  contactName             String
+  contactEmail            String
+  contactPhone            String?
+  consentAt               DateTime // when the user ticked "share these details with the provider"
+
+  // pending_payment (created, awaiting Stripe) | quote_requested (quote-only
+  // basket, no payment needed) | paid | submitted_to_supplier (staff has
+  // manually passed it on) | fulfilled | cancelled
+  status                String  @default("pending_payment")
+  stripePaymentIntentId String? @unique
+  reference             String  @unique // e.g. UMU-SRV-00042, shown to the user as their order reference
+
+  createdAt DateTime  @default(now())
+  paidAt    DateTime?
+
+  @@index([userId, passportId])
+  @@index([status])
+}
 
 // ── HM Land Registry Local Land Charges (LLC) ──────────────────────────
 // Snapshot of the LLC External Search API result for a property. One row
@@ -2539,9 +2601,9 @@ model PassportPayment {
 // the outcome so the UI can show honest empty states (not-migrated vs
 // no-charges), not just "nothing here yet".
 model LlcSearch {
-  id            String   @id @default(uuid())
-  propertyId    String   @unique
-  property      Property @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  id            String      @id @default(uuid())
+  propertyId    String      @unique
+  property      Property    @relation(fields: [propertyId], references: [id], onDelete: Cascade)
   // OK_WITH_CHARGES | OK_EMPTY | NOT_MIGRATED | MULTI_GEOMETRY | ERROR
   status        String
   // Raw HMLR error_code (e.g. E435, E425) — null on success.
@@ -2556,8 +2618,8 @@ model LlcSearch {
   extentAreaSqm Float?
   warnings      String[]
   charges       LlcCharge[]
-  searchedAt    DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  searchedAt    DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
 
   @@index([status])
   @@index([searchedAt])

@@ -239,6 +239,23 @@ export const IMAGE_MIME_TYPES = [
 /** Legal/evidence document uploads — photos plus PDF. */
 export const DOCUMENT_MIME_TYPES = [...IMAGE_MIME_TYPES, 'application/pdf'] as const;
 
+/** Human-readable label per allow-listed mimetype, for error messages. */
+const MIME_LABEL: Readonly<Record<string, string>> = {
+  'image/jpeg': 'JPG',
+  'image/png': 'PNG',
+  'image/webp': 'WEBP',
+  'image/heic': 'HEIC',
+  'image/heif': 'HEIF',
+  'application/pdf': 'PDF',
+};
+
+/** e.g. "PDF, JPG, PNG, WEBP, HEIC, HEIF" — used in UnsupportedFileTypeError
+ *  messages so the client can show the user what IS accepted, not just that
+ *  their file was rejected. */
+export function describeMimeAllowList(allowList: readonly string[]): string {
+  return allowList.map((m) => MIME_LABEL[m] ?? m).join(', ');
+}
+
 export interface UploadStorageOptions {
   /** Conceptual bucket — e.g. 'job-photos', 'documents', 'avatars'. */
   bucket: string;
@@ -265,12 +282,26 @@ function buildFilename(mimetype: string): string {
   return `${unique}${ext}`;
 }
 
+// Thrown by buildFileFilter for a disallowed mimetype. Previously this
+// called `cb(null, false)` — multer silently drops the file with no error,
+// so req.file/req.files ends up empty and the controller threw a generic
+// "No file provided" 400, which told the user nothing about WHY (they saw
+// that message even for a perfectly real file of the wrong type). Thrown as
+// a real error instead so AllExceptionsFilter can turn it into one clear,
+// specific message.
+export class UnsupportedFileTypeError extends Error {
+  constructor(public readonly mimetype: string, public readonly allowList: readonly string[]) {
+    super(`Unsupported file type. Accepted formats: ${describeMimeAllowList(allowList)}.`);
+    this.name = 'UnsupportedFileTypeError';
+  }
+}
+
 function buildFileFilter(
   opts: UploadStorageOptions,
 ): NonNullable<MulterOptions['fileFilter']> {
   return (_req, file, cb) => {
     if (!opts.mimeAllowList.includes(file.mimetype)) {
-      cb(null, false);
+      cb(new UnsupportedFileTypeError(file.mimetype, opts.mimeAllowList), false);
       return;
     }
     if (!(file.mimetype in MIME_EXT)) {

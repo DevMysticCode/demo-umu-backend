@@ -28,6 +28,7 @@ import { KycModule } from './kyc/kyc.module';
 import { VerifierApiModule } from './verifier-api/verifier-api.module';
 import { MarketplaceModule } from './marketplace/marketplace.module';
 import { HealthModule } from './health/health.module';
+import { ServiceOrdersModule } from './service-orders/service-orders.module';
 import { FilesModule } from './files/files.module';
 import { PushModule } from './push/push.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -123,6 +124,7 @@ function buildThrottlerStorage(): ThrottlerStorage | undefined {
     SupportModule,
     LearnModule,
     PaymentModule,
+    ServiceOrdersModule,
     // Only available in non-production envs — see PROD_BUILD comment above.
     ...(PROD_BUILD ? [] : [MaintenanceModule]),
     // Narrow, always-available admin actions (currently just delete-user-

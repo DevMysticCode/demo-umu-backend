@@ -7,8 +7,10 @@ import {
   Logger,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { MulterError } from 'multer';
 import type { Request, Response } from 'express';
 import { captureException } from './sentry';
+import { UnsupportedFileTypeError } from './storage';
 
 /**
  * Catch-all exception filter.
@@ -71,6 +73,30 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return res.status(HttpStatus.BAD_REQUEST).json({
         statusCode: HttpStatus.BAD_REQUEST,
         message: 'Invalid data supplied.',
+      });
+    }
+
+    // 2b) Upload rejections — these used to fall through to the generic
+    // 500 below, which told the user nothing (MulterError) or leaked a
+    // "No file provided" message even when a real file was sent but of the
+    // wrong type (UnsupportedFileTypeError, thrown from storage.ts's
+    // fileFilter instead of the old silent cb(null, false)).
+    if (exception instanceof UnsupportedFileTypeError) {
+      return res.status(HttpStatus.BAD_REQUEST).json({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: exception.message,
+      });
+    }
+    if (exception instanceof MulterError) {
+      if (exception.code === 'LIMIT_FILE_SIZE') {
+        return res.status(HttpStatus.PAYLOAD_TOO_LARGE).json({
+          statusCode: HttpStatus.PAYLOAD_TOO_LARGE,
+          message: 'File is too large.',
+        });
+      }
+      return res.status(HttpStatus.BAD_REQUEST).json({
+        statusCode: HttpStatus.BAD_REQUEST,
+        message: 'File upload failed: ' + exception.message,
       });
     }
 
