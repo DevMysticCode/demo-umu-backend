@@ -298,10 +298,25 @@ export class QuestionService {
     // Resolution pathways: open a guided pathway when this answer matches a
     // known trigger (client handoff, 2026-09-29). Silently no-ops for the
     // ~80% of questions not yet mapped to source content — see
-    // src/scripts/archive/import-passport-content.ts.
-    this.pathways
-      .checkTriggersForAnswer(passportId, question.questionTemplateId, answerJson ?? answerText, userId)
-      .catch((err) => console.error('[Pathways] trigger check failed:', err?.message ?? err));
+    // src/scripts/archive/import-passport-content.ts. Must be awaited, not
+    // fire-and-forget: the frontend calls GET :questionId/guidance in a
+    // separate request immediately after this one returns, expecting to see
+    // whatever journey this answer just opened - firing this in the
+    // background raced that follow-up request (it includes a first-time,
+    // non-cached external postcode lookup for the property's nation, which
+    // is slow enough to lose the race reliably), silently dropping the
+    // pathway/follow-up questions a homeowner had just been shown (client
+    // report, 2026-12-05: "boundary follow-up questions disappeared").
+    try {
+      await this.pathways.checkTriggersForAnswer(
+        passportId,
+        question.questionTemplateId,
+        answerJson ?? answerText,
+        userId,
+      );
+    } catch (err) {
+      console.error('[Pathways] trigger check failed:', err?.message ?? err);
+    }
 
     const wasAlreadyCompleted = question.status === 'COMPLETED';
 
