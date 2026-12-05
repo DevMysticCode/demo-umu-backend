@@ -149,11 +149,15 @@ const SECTION_TEMPLATES = [
   },
   {
     key: 'titleDeedsAndPlan',
-    title: 'Title Deeds and Plan',
+    title: 'Title Register and Plan',
     subtitle: 'Title Documents',
     description: 'Document title deeds and plans',
     icon: 'titleDeedsAndPlan',
     order: 17,
+    helpContent: {
+      sellerGuidance:
+        "Provide buyer's conveyancer with a copy of the property's Official Copy of the Register (Title Register) and Title Plan, both available from HM Land Registry. If you were given any original deeds when you bought the property - from before it was registered with HM Land Registry - include those in the same upload as the Title Register; they don't need to be uploaded separately. If you don't have current copies to hand, you (or your solicitor) can order them from HM Land Registry.",
+    },
   },
   {
     key: 'searches',
@@ -162,6 +166,27 @@ const SECTION_TEMPLATES = [
     description: 'Document search results',
     icon: 'searches',
     order: 18,
+  },
+  // Client-supplied prototype (Umovingu-Searches-Surveys-v2.html,
+  // 2026-12-05) pairs Surveys with the existing Searches section as two
+  // tabs of one combined screen - Searches already covers its tab's 5
+  // report types (local authority/drainage/environmental/flood/mining,
+  // above); this is the other tab, the one that didn't exist yet ("the
+  // surveys is section 18 that is missing"). Kept as its own
+  // SectionTemplate rather than merged into 'searches', matching how every
+  // other section here is modelled one-report-type-per-task - the
+  // prototype's upload-and-order UI (file-type classification, a
+  // marketplace checkout flow with a named third-party supplier
+  // integration) is explicitly flagged in its own copy as a future/
+  // "demonstration only" feature, not yet wired to a real supplier or
+  // payment flow, so only the document-upload tasks are seeded here.
+  {
+    key: 'surveys',
+    title: 'Surveys',
+    subtitle: 'Property Surveys and Valuations',
+    description: 'Document survey and valuation reports',
+    icon: 'surveys',
+    order: 19,
   },
   // ─── Landlord passport templates ─────────────────────────────────────
   // Compliance group (mandatory across all landlord passports)
@@ -12681,35 +12706,174 @@ const QUESTION_TEMPLATES: QSeed[] = [
   // ────────────────────────────────────────────
   // TITLE DEEDS AND PLAN
   // ────────────────────────────────────────────
+  // This used to be a stale copy-pasted "planning notices" RADIO + a flat
+  // combined upload - fixed live in production via
+  // src/scripts/update-title-deeds-questions.ts (client report, 2026-12-04:
+  // "Title Deeds doesn't match the mobile app"), but that script only
+  // patches existing QuestionTemplate rows in place - it never updated
+  // THIS file, so re-seeding a fresh environment would have silently
+  // regressed back to the old content. Brought in sync here.
   {
     sectionKey: 'titleDeedsAndPlan',
     taskKey: 'title_deeds_review',
-    title: 'Have there been any planning notices or proposals?',
-    description: 'Document any planning applications or notices',
-    type: 'RADIO',
-    helpText:
-      'This includes planning permission notices or development proposals.',
-    options: [
-      { label: 'Yes', value: 'yes' },
-      { label: 'No', value: 'no' },
+    title: '',
+    description: '',
+    type: 'MULTIPART',
+    helpText: '',
+    parts: [
+      {
+        type: 'RADIO',
+        order: 1,
+        title: 'Do you have a copy of the Official Copy of the Register (Title Register)?',
+        options: [
+          { label: 'Yes', value: 'yes' },
+          { label: 'No', value: 'no' },
+        ],
+        partKey: 'has_title_register',
+        helpText:
+          "This is HM Land Registry's current record of who owns the property and any registered charges or restrictions. If you also have any older deeds from before the property was registered with HM Land Registry, include those in this same upload - no need to upload them separately.",
+        description:
+          'If yes, please upload it below. If no, you (or your solicitor) can order an Official Copy from HM Land Registry, then come back and upload it here.',
+      },
+      {
+        type: 'upload',
+        order: 2,
+        title: 'Please upload your Title Register (Official Copy).',
+        display: 'both',
+        partKey: 'title_register_upload',
+        required: true,
+        placeholder: 'Start typing here.....',
+        showOnValues: ['yes'],
+        conditionalOn: 'has_title_register',
+      },
     ],
+    autoSaveOn: { value: 'no', partKey: 'has_title_register' },
     points: 75,
     order: 1,
   },
-  // UMU Stamp Reward System V1 — the actual title-register/plan upload
-  // this section is meant to cover (the question above is an unrelated
-  // planning-notices stub carried over by an earlier copy/paste — left in
-  // place rather than removed, since existing passports may already have
-  // answered it).
   {
     sectionKey: 'titleDeedsAndPlan',
     taskKey: 'title_deeds_review',
-    title: 'Please upload the Title Register and Title Plan.',
-    description: 'Retrieved from HM Land Registry or supplied directly.',
-    type: 'UPLOAD',
-    helpText: 'The official Title Register and Title Plan for this property, from HM Land Registry.',
+    title: '',
+    description: '',
+    type: 'MULTIPART',
+    helpText: '',
+    parts: [
+      {
+        type: 'RADIO',
+        order: 1,
+        title: 'Do you have a copy of the Title Plan?',
+        options: [
+          { label: 'Yes', value: 'yes' },
+          { label: 'No', value: 'no' },
+        ],
+        partKey: 'has_title_plan',
+        helpText:
+          "The official plan showing the property's registered boundaries, from HM Land Registry - a separate document from the Title Register, though usually ordered together.",
+        description:
+          'If yes, please upload it below. If no, you (or your solicitor) can order a Title Plan from HM Land Registry, then come back and upload it here.',
+      },
+      {
+        type: 'upload',
+        order: 2,
+        title: 'Please upload your Title Plan.',
+        display: 'both',
+        partKey: 'title_plan_upload',
+        required: true,
+        placeholder: 'Start typing here.....',
+        showOnValues: ['yes'],
+        conditionalOn: 'has_title_plan',
+      },
+    ],
+    autoSaveOn: { value: 'no', partKey: 'has_title_plan' },
     points: 75,
     order: 2,
+  },
+  // OC1/OC2: standard HM Land Registry search application forms, distinct
+  // from the Title Register/Plan above - client request, 2026-12-05
+  // ("check and include OC1 and OC2 in title deeds part"). OC1 (Search of
+  // the Index Map) confirms whether the land is registered at all and
+  // surfaces its title number, plus any pending first-registration
+  // applications/cautions - the natural companion check when gathering
+  // title documents. OC2 (Official Search with Priority) is the buyer's
+  // solicitor's own pre-completion priority search against the already-
+  // identified title, run close to completion - sellers wouldn't have
+  // this at the point of building their passport, so it's modelled here
+  // as an optional/historical upload rather than a required one.
+  {
+    sectionKey: 'titleDeedsAndPlan',
+    taskKey: 'title_deeds_review',
+    title: '',
+    description: '',
+    type: 'MULTIPART',
+    helpText: '',
+    parts: [
+      {
+        type: 'RADIO',
+        order: 1,
+        title: 'Do you have an OC1 (Search of the Index Map) for this property?',
+        options: [
+          { label: 'Yes', value: 'yes' },
+          { label: 'No', value: 'no' },
+        ],
+        partKey: 'has_oc1',
+        helpText:
+          'An OC1 confirms whether the land is registered with HM Land Registry, gives its title number, and shows any pending first-registration applications or cautions against first registration.',
+        description:
+          'If yes, please upload it below. If no, this is optional - you (or your solicitor) can order one from HM Land Registry if needed.',
+      },
+      {
+        type: 'upload',
+        order: 2,
+        title: 'Please upload your OC1 result.',
+        display: 'both',
+        partKey: 'oc1_upload',
+        required: true,
+        placeholder: 'Start typing here.....',
+        showOnValues: ['yes'],
+        conditionalOn: 'has_oc1',
+      },
+    ],
+    autoSaveOn: { value: 'no', partKey: 'has_oc1' },
+    points: 50,
+    order: 3,
+  },
+  {
+    sectionKey: 'titleDeedsAndPlan',
+    taskKey: 'title_deeds_review',
+    title: '',
+    description: '',
+    type: 'MULTIPART',
+    helpText: '',
+    parts: [
+      {
+        type: 'RADIO',
+        order: 1,
+        title: 'Do you have an OC2 (Official Search with Priority) for this property?',
+        options: [
+          { label: 'Yes', value: 'yes' },
+          { label: 'No', value: 'no' },
+        ],
+        partKey: 'has_oc2',
+        helpText:
+          "An OC2 is normally run by the buyer's own solicitor shortly before completion, to protect their priority against the registered title - it's unusual for a seller to hold one, so only add this if you already have one on file (e.g. from a previous, uncompleted sale).",
+        description: 'If yes, please upload it below. If no, this is optional - a buyer’s solicitor usually runs this one themselves.',
+      },
+      {
+        type: 'upload',
+        order: 2,
+        title: 'Please upload your OC2 result.',
+        display: 'both',
+        partKey: 'oc2_upload',
+        required: true,
+        placeholder: 'Start typing here.....',
+        showOnValues: ['yes'],
+        conditionalOn: 'has_oc2',
+      },
+    ],
+    autoSaveOn: { value: 'no', partKey: 'has_oc2' },
+    points: 25,
+    order: 4,
   },
 
   // ────────────────────────────────────────────
@@ -12784,6 +12948,61 @@ const QUESTION_TEMPLATES: QSeed[] = [
     points: 75,
     order: 1,
   },
+
+  // ────────────────────────────────────────────
+  // SURVEYS (client prototype, 2026-12-05 - see SectionTemplate comment above)
+  // ────────────────────────────────────────────
+  {
+    sectionKey: 'surveys',
+    taskKey: 'home_survey_level1',
+    title: 'Please upload your Home Survey - Level 1.',
+    description: 'A basic condition assessment, if one was carried out.',
+    type: 'UPLOAD',
+    helpText: 'Order this from a RICS surveyor and upload the result once received.',
+    points: 75,
+    order: 1,
+  },
+  {
+    sectionKey: 'surveys',
+    taskKey: 'home_survey_level2',
+    title: 'Please upload your Home Survey - Level 2.',
+    description: 'Condition and defects report for a conventional property, if one was carried out.',
+    type: 'UPLOAD',
+    helpText: 'Order this from a RICS surveyor and upload the result once received.',
+    points: 75,
+    order: 2,
+  },
+  {
+    sectionKey: 'surveys',
+    taskKey: 'home_survey_level3',
+    title: 'Please upload your Home Survey - Level 3.',
+    description: 'A detailed inspection for an older, altered or complex property, if one was carried out.',
+    type: 'UPLOAD',
+    helpText: 'Order this from a RICS surveyor and upload the result once received.',
+    points: 75,
+    order: 3,
+  },
+  {
+    sectionKey: 'surveys',
+    taskKey: 'specialist_survey',
+    title: 'Please upload any specialist survey reports.',
+    description: 'Structural, damp, roof or other specialist investigation, if carried out.',
+    type: 'UPLOAD',
+    helpText: 'Only relevant if a specialist survey was commissioned - upload the result once received.',
+    points: 75,
+    order: 4,
+  },
+  {
+    sectionKey: 'surveys',
+    taskKey: 'property_valuation',
+    title: 'Please upload any independent property valuation.',
+    description: 'An independent professional market valuation - not a mortgage lender valuation.',
+    type: 'UPLOAD',
+    helpText: 'Only relevant if an independent valuation was carried out - upload the result once received.',
+    points: 75,
+    order: 5,
+  },
+
   // ─── Landlord passport questions ─────────────────────────────────────
   // Each compliance/tenancy section has one upload + an expiry-date question.
   ...(([

@@ -13,19 +13,21 @@ import { captureException } from '../common/sentry';
 // £99 in pence. Mirrored once so the create-intent + display copy never drift.
 export const PASSPORT_UNLOCK_AMOUNT_PENCE = 9900;
 
-// Owner-claim pricing (KYC via Persona + HM Land Registry Online Ownership
-// Verification both cost us real money per call — these recover that cost).
-// Three tiers, priced by which of the two checks this claim actually still
-// needs to pay for (see createOwnerClaimPaymentIntent for how the tier is
-// picked from the OwnershipVerification snapshot):
-//
-//   - KYC_ONLY_AMOUNT_PENCE: only KYC is still owed — this exact
-//     (property, user) pair already has a successful HMLR match from an
-//     earlier attempt.
-//   - OWNER_CLAIM_HMLR_ONLY_AMOUNT_PENCE: only HMLR is still owed — the
-//     user already had approved KYC from an earlier claim.
-//   - OWNER_CLAIM_KYC_PLUS_HMLR_AMOUNT_PENCE: neither is done yet — this
-//     claim pays for both a fresh Persona check and the HMLR check.
+// Founding Homeowners pricing (client update, 2026-12-05): a single
+// lifetime Property Passport price replaces the old three-tier split below.
+// Identity (Persona) and ownership (HM Land Registry) verification are
+// security processes, not separately priced products, so this is charged
+// once per property regardless of which of those two checks this claim
+// still actually needs to run - see createOwnerClaimPaymentIntent.
+export const FOUNDING_HOMEOWNER_PASSPORT_AMOUNT_PENCE = 2999; // £29.99
+
+// Legacy owner-claim tiers (pre-2026-12-05), kept only so historical
+// PassportPayment rows and the amount comparisons in handleWebhook/receipts
+// still read correctly - no longer used to price a NEW claim. Three tiers,
+// priced by which of the two checks that claim still needed to pay for:
+//   - KYC_ONLY_AMOUNT_PENCE: only KYC was still owed.
+//   - OWNER_CLAIM_HMLR_ONLY_AMOUNT_PENCE: only HMLR was still owed.
+//   - OWNER_CLAIM_KYC_PLUS_HMLR_AMOUNT_PENCE: neither was done yet.
 export const KYC_ONLY_AMOUNT_PENCE = 1299; // £12.99
 export const OWNER_CLAIM_KYC_PLUS_HMLR_AMOUNT_PENCE = 1999; // £19.99
 export const OWNER_CLAIM_HMLR_ONLY_AMOUNT_PENCE = 700; // £7.00
@@ -170,12 +172,12 @@ export class PaymentService {
   }
 
   /**
-   * Create a Stripe PaymentIntent for an owner-claim charge (KYC+HMLR or
-   * HMLR-only — see the pricing constants above) against a passport that
-   * PassportService.createPassport already created in PENDING_PAYMENT
-   * status. Mirrors createPassportPaymentIntent's structure, but the payer
-   * IS the owner here (that's the point), and the amount is tiered instead
-   * of flat.
+   * Create a Stripe PaymentIntent for an owner-claim charge against a
+   * passport that PassportService.createPassport already created in
+   * PENDING_PAYMENT status - the flat Founding Homeowners Property Passport
+   * price (FOUNDING_HOMEOWNER_PASSPORT_AMOUNT_PENCE), one-off per property.
+   * Mirrors createPassportPaymentIntent's structure, but the payer IS the
+   * owner here (that's the point).
    *
    * Refuses if:
    *   - passport doesn't exist (404)
@@ -187,7 +189,13 @@ export class PaymentService {
   async createOwnerClaimPaymentIntent(
     userId: string,
     passportId: string,
-  ): Promise<{ clientSecret: string; paymentId: string; amount: number }> {
+  ): Promise<{
+    clientSecret: string;
+    paymentId: string;
+    amount: number;
+    kycAlreadyVerified: boolean;
+    hmlrAlreadyVerified: boolean;
+  }> {
     const passport = await this.prisma.passport.findUnique({
       where: { id: passportId },
       select: { id: true, ownerId: true, status: true, propertyId: true },
@@ -202,24 +210,27 @@ export class PaymentService {
       );
     }
 
+    // Flat Founding Homeowners price (client update, 2026-12-05) - identity
+    // and ownership verification are included, not separately priced, and
+    // don't reduce the price when one or both were already done (e.g. a
+    // reused Persona identity, or a second property for the same owner).
+    const amount = FOUNDING_HOMEOWNER_PASSPORT_AMOUNT_PENCE;
+
+    // Still read out (just no longer used to size the charge) - the
+    // frontend uses these to show "already verified" vs "we'll verify
+    // this now" independently per check, and to skip the Persona explainer
+    // screen for a reused identity without a separate live status call
+    // right after the Stripe redirect (see website frontends' claim flow -
+    // a live call failing there used to wrongly re-show the explainer to
+    // an already-verified owner).
     const ov = passport.propertyId
       ? await this.prisma.ownershipVerification.findUnique({
-          where: {
-            propertyId_userId: { propertyId: passport.propertyId, userId },
-          },
+          where: { propertyId_userId: { propertyId: passport.propertyId, userId } },
           select: { kycAlreadyVerifiedAtStart: true, hmlrAlreadyVerifiedAtStart: true },
         })
       : null;
-    // Missing snapshots shouldn't happen (startVerification always sets
-    // both before this point in the flow) — treat a missing flag as "not
-    // done" rather than under-charging if it's ever null.
-    const kycDone = ov?.kycAlreadyVerifiedAtStart === true;
-    const hmlrDone = ov?.hmlrAlreadyVerifiedAtStart === true;
-    const amount = kycDone && !hmlrDone
-      ? OWNER_CLAIM_HMLR_ONLY_AMOUNT_PENCE
-      : hmlrDone && !kycDone
-        ? KYC_ONLY_AMOUNT_PENCE
-        : OWNER_CLAIM_KYC_PLUS_HMLR_AMOUNT_PENCE;
+    const kycAlreadyVerified = ov?.kycAlreadyVerifiedAtStart === true;
+    const hmlrAlreadyVerified = ov?.hmlrAlreadyVerifiedAtStart === true;
 
     const existingSuccess = await this.prisma.passportPayment.findFirst({
       where: { userId, passportId, status: 'succeeded' },
@@ -253,6 +264,8 @@ export class PaymentService {
           clientSecret: reusable.client_secret,
           paymentId: pending.id,
           amount: pending.amount,
+          kycAlreadyVerified,
+          hmlrAlreadyVerified,
         };
       }
       await this.prisma.passportPayment.update({
@@ -274,12 +287,7 @@ export class PaymentService {
     const intent = await this.stripe.paymentIntents.create({
       amount,
       currency: 'gbp',
-      description:
-        amount === OWNER_CLAIM_HMLR_ONLY_AMOUNT_PENCE
-          ? 'Property ownership verification (HM Land Registry) - UMovingU'
-          : amount === KYC_ONLY_AMOUNT_PENCE
-            ? 'Property ownership verification (identity check) - UMovingU'
-            : 'Property ownership verification (identity + HM Land Registry) - UMovingU',
+      description: 'Founding Homeowner Property Passport - lifetime access - UMovingU',
       automatic_payment_methods: { enabled: true },
       metadata: {
         umuType: 'owner_claim',
@@ -299,7 +307,13 @@ export class PaymentService {
       data: { stripePaymentIntentId: intent.id },
     });
 
-    return { clientSecret: intent.client_secret, paymentId: payment.id, amount };
+    return {
+      clientSecret: intent.client_secret,
+      paymentId: payment.id,
+      amount,
+      kycAlreadyVerified,
+      hmlrAlreadyVerified,
+    };
   }
 
   /**

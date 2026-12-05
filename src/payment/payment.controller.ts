@@ -61,14 +61,18 @@ export class PaymentController {
   }
 
   /**
-   * Create a Stripe PaymentIntent for an owner-claim charge (KYC+HMLR or
-   * HMLR-only, depending on whether the user already had approved KYC
-   * before this claim — see PaymentService pricing constants).
+   * Create a Stripe PaymentIntent for an owner-claim charge - a flat
+   * Founding Homeowner Property Passport price (client pricing update,
+   * 2026-12-05), covering identity + ownership verification regardless of
+   * whether either was already done for this user/property.
    *
    * Body: { passportId: string } — the PENDING_PAYMENT passport that
    * PassportService.createPassport already created for this claim.
    *
-   * Returns: { clientSecret, paymentId, amount }.
+   * Returns: { clientSecret, paymentId, amount, kycAlreadyVerified,
+   * hmlrAlreadyVerified } — the last two no longer affect the price, but
+   * let the frontend show each verification's status independently and
+   * skip the Persona explainer for a reused identity.
    */
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('create-claim-intent')
@@ -83,8 +87,8 @@ export class PaymentController {
       },
     },
   })
-  @ApiOperation({ summary: 'Create a payment intent for an owner-claim charge', description: 'Creates a Stripe PaymentIntent for claiming property ownership (covers HM Land Registry verification, plus KYC if not already approved) against a PENDING_PAYMENT passport. Throttled to 10/min/IP.' })
-  @ApiResponse({ status: 201, description: 'Stripe client secret, payment ID and charged amount.', schema: { type: 'object', properties: { clientSecret: { type: 'string' }, paymentId: { type: 'string' }, amount: { type: 'number' } } } })
+  @ApiOperation({ summary: 'Create a payment intent for an owner-claim charge', description: 'Creates a Stripe PaymentIntent for the flat Founding Homeowner Property Passport price, covering identity verification (Persona) and an HM Land Registry ownership check, against a PENDING_PAYMENT passport. Throttled to 10/min/IP.' })
+  @ApiResponse({ status: 201, description: 'Stripe client secret, payment ID, charged amount, and each verification check’s already-done status.', schema: { type: 'object', properties: { clientSecret: { type: 'string' }, paymentId: { type: 'string' }, amount: { type: 'number' }, kycAlreadyVerified: { type: 'boolean' }, hmlrAlreadyVerified: { type: 'boolean' } } } })
   createClaimIntent(
     @Req() req: any,
     @Body('passportId') passportId?: string,
