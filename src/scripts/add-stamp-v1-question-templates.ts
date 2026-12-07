@@ -17,6 +17,7 @@
  */
 
 import { PrismaClient } from '@prisma/client';
+import { TASK_HELP_CONTENT } from '../../prisma/passport-help-content';
 
 const path = require('path');
 const fs = require('fs');
@@ -59,7 +60,7 @@ const NEW_TEMPLATES: NewTemplate[] = [
     taskKey: 'local_authority_search',
     title: 'Please upload your Local Authority Search.',
     description: 'A LLC1/CON29 or equivalent Local Authority Search result.',
-    helpText: 'Order this from your local council (or a search provider) and upload the result once received.',
+    helpText: "If you've already had this done, upload the result below. If not, you can order it from your local council (or a search provider) yourself, or ask UMovingU to arrange it for you.",
     points: 75,
     order: 1,
   },
@@ -68,7 +69,7 @@ const NEW_TEMPLATES: NewTemplate[] = [
     taskKey: 'drainage_water_search',
     title: 'Please upload your Drainage & Water Search.',
     description: 'Confirms how the property connects to public sewers and water supply.',
-    helpText: 'Order this from your water authority (or a search provider) and upload the result once received.',
+    helpText: "If you've already had this done, upload the result below. If not, you can order it from your water authority (or a search provider) yourself, or ask UMovingU to arrange it for you.",
     points: 75,
     order: 1,
   },
@@ -77,7 +78,7 @@ const NEW_TEMPLATES: NewTemplate[] = [
     taskKey: 'environmental_search',
     title: 'Please upload your Environmental Search.',
     description: 'Covers contaminated land, flood risk and other environmental factors.',
-    helpText: 'Order this from an environmental search provider and upload the result once received.',
+    helpText: "If you've already had this done, upload the result below. If not, you can order it from an environmental search provider yourself, or ask UMovingU to arrange it for you.",
     points: 75,
     order: 1,
   },
@@ -86,7 +87,7 @@ const NEW_TEMPLATES: NewTemplate[] = [
     taskKey: 'flood_search',
     title: 'Please upload your Flood Search.',
     description: 'A dedicated flood-risk search for the property.',
-    helpText: 'Order this from a search provider and upload the result once received.',
+    helpText: "If you've already had this done, upload the result below. If not, you can order it from a search provider yourself, or ask UMovingU to arrange it for you.",
     points: 75,
     order: 1,
   },
@@ -95,7 +96,7 @@ const NEW_TEMPLATES: NewTemplate[] = [
     taskKey: 'mining_risk_search',
     title: 'Please upload your Mining / Local Risk Search.',
     description: 'Relevant where the property sits in a coalfield or other mining-affected area.',
-    helpText: 'Only relevant if the property is in a known mining or local-risk area - order from the Coal Authority or a search provider and upload the result once received.',
+    helpText: "Only relevant if the property is in a known mining or local-risk area. If you've already had this done, upload the result below - otherwise order it from the Coal Authority or a search provider yourself, or ask UMovingU to arrange it for you.",
     points: 75,
     order: 1,
   },
@@ -121,6 +122,7 @@ async function main() {
       console.log(`  already exists: ${t.sectionKey}.${t.taskKey}`);
       continue;
     }
+    const taskHelp = TASK_HELP_CONTENT[`${t.sectionKey}.${t.taskKey}`];
     const created = await prisma.questionTemplate.create({
       data: {
         sectionKey: t.sectionKey,
@@ -128,6 +130,13 @@ async function main() {
         title: t.title,
         description: t.description,
         helpText: t.helpText,
+        helpContent: taskHelp
+          ? {
+              sellerGuidance: taskHelp.sellerGuidance,
+              buyerGuidance: taskHelp.buyerGuidance,
+              disclaimer: taskHelp.disclaimer || null,
+            }
+          : undefined,
         type: 'UPLOAD',
         points: t.points,
         order: t.order,

@@ -25,6 +25,7 @@
  */
 
 import { PrismaClient } from '@prisma/client';
+import { SECTION_HELP_CONTENT, TASK_HELP_CONTENT } from '../../prisma/passport-help-content';
 
 const path = require('path');
 const fs = require('fs');
@@ -64,7 +65,7 @@ const SURVEY_TEMPLATES = [
     taskKey: 'home_survey_level1',
     title: 'Please upload your Home Survey - Level 1.',
     description: 'A basic condition assessment, if one was carried out.',
-    helpText: 'Order this from a RICS surveyor and upload the result once received.',
+    helpText: "If you've already had this done, upload the result below. If not, you can order it from a RICS surveyor yourself, or ask UMovingU to arrange it for you.",
     points: 75,
     order: 1,
   },
@@ -73,7 +74,7 @@ const SURVEY_TEMPLATES = [
     taskKey: 'home_survey_level2',
     title: 'Please upload your Home Survey - Level 2.',
     description: 'Condition and defects report for a conventional property, if one was carried out.',
-    helpText: 'Order this from a RICS surveyor and upload the result once received.',
+    helpText: "If you've already had this done, upload the result below. If not, you can order it from a RICS surveyor yourself, or ask UMovingU to arrange it for you.",
     points: 75,
     order: 2,
   },
@@ -82,7 +83,7 @@ const SURVEY_TEMPLATES = [
     taskKey: 'home_survey_level3',
     title: 'Please upload your Home Survey - Level 3.',
     description: 'A detailed inspection for an older, altered or complex property, if one was carried out.',
-    helpText: 'Order this from a RICS surveyor and upload the result once received.',
+    helpText: "If you've already had this done, upload the result below. If not, you can order it from a RICS surveyor yourself, or ask UMovingU to arrange it for you.",
     points: 75,
     order: 3,
   },
@@ -91,7 +92,7 @@ const SURVEY_TEMPLATES = [
     taskKey: 'specialist_survey',
     title: 'Please upload any specialist survey reports.',
     description: 'Structural, damp, roof or other specialist investigation, if carried out.',
-    helpText: 'Only relevant if a specialist survey was commissioned - upload the result once received.',
+    helpText: "Only relevant if a specialist survey was commissioned. If you've already had this done, upload the result below, or ask UMovingU to arrange one for you.",
     points: 75,
     order: 4,
   },
@@ -100,7 +101,7 @@ const SURVEY_TEMPLATES = [
     taskKey: 'property_valuation',
     title: 'Please upload any independent property valuation.',
     description: 'An independent professional market valuation - not a mortgage lender valuation.',
-    helpText: 'Only relevant if an independent valuation was carried out - upload the result once received.',
+    helpText: "Only relevant if an independent valuation was carried out. If you've already had this done, upload the result below, or ask UMovingU to arrange one for you.",
     points: 75,
     order: 5,
   },
@@ -188,9 +189,21 @@ const OC2_TEMPLATE = {
 
 async function main() {
   // ── 1. SectionTemplate ───────────────────────────────────────────────
+  const surveysHelp = SECTION_HELP_CONTENT['surveys'];
   const existingSection = await prisma.sectionTemplate.findUnique({ where: { key: SURVEYS_SECTION.key } });
   if (!existingSection) {
-    await prisma.sectionTemplate.create({ data: SURVEYS_SECTION });
+    await prisma.sectionTemplate.create({
+      data: {
+        ...SURVEYS_SECTION,
+        helpContent: surveysHelp
+          ? {
+              sellerGuidance: surveysHelp.sellerGuidance,
+              buyerGuidance: surveysHelp.buyerGuidance,
+              disclaimer: surveysHelp.disclaimer || null,
+            }
+          : undefined,
+      },
+    });
     console.log(`Created SectionTemplate: ${SURVEYS_SECTION.key}`);
   } else {
     console.log(`SectionTemplate already exists: ${SURVEYS_SECTION.key}`);
@@ -207,6 +220,7 @@ async function main() {
       console.log(`  already exists: ${t.sectionKey}.${t.taskKey}`);
       continue;
     }
+    const taskHelp = TASK_HELP_CONTENT[`${t.sectionKey}.${t.taskKey}`];
     const created = await prisma.questionTemplate.create({
       data: {
         sectionKey: t.sectionKey,
@@ -214,6 +228,13 @@ async function main() {
         title: t.title,
         description: t.description,
         helpText: t.helpText,
+        helpContent: taskHelp
+          ? {
+              sellerGuidance: taskHelp.sellerGuidance,
+              buyerGuidance: taskHelp.buyerGuidance,
+              disclaimer: taskHelp.disclaimer || null,
+            }
+          : undefined,
         type: 'UPLOAD',
         points: t.points,
         order: t.order,
