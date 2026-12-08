@@ -355,6 +355,10 @@ interface QSeed {
   otherPlaceholder?: string;
   points: number;
   order: number;
+  dependsOn?: {
+    order: number;
+    showOnValues: string[];
+  };
 }
 
 const QUESTION_TEMPLATES: QSeed[] = [
@@ -4592,6 +4596,8 @@ const QUESTION_TEMPLATES: QSeed[] = [
     otherPlaceholder: 'Start typing your answer here.....',
     points: 25,
     order: 2,
+    // Not applicable if the property has no central heating (order 1).
+    dependsOn: { order: 1, showOnValues: ['yes'] },
   },
 
   // {
@@ -4653,6 +4659,8 @@ const QUESTION_TEMPLATES: QSeed[] = [
     ],
     points: 75,
     order: 3,
+    // Not applicable if the property has no central heating (order 1).
+    dependsOn: { order: 1, showOnValues: ['yes'] },
   },
 
   {
@@ -4669,6 +4677,8 @@ const QUESTION_TEMPLATES: QSeed[] = [
     ],
     points: 25,
     order: 4,
+    // Not applicable if the property has no central heating (order 1).
+    dependsOn: { order: 1, showOnValues: ['yes'] },
   },
 
   {
@@ -4709,6 +4719,8 @@ const QUESTION_TEMPLATES: QSeed[] = [
     ],
     points: 75,
     order: 5,
+    // Not applicable if the property has no central heating (order 1).
+    dependsOn: { order: 1, showOnValues: ['yes'] },
   },
 
   // Draingage and sewage
@@ -5344,7 +5356,7 @@ const QUESTION_TEMPLATES: QSeed[] = [
       {
         partKey: 'moving_date',
         title:
-          'Does the seller have any special requirements about a moving date?',
+          'Do you have any special requirements about a moving date?',
         description:
           'Please answer Yes or No and provide written instructions.',
         type: 'RADIO',
@@ -13154,6 +13166,7 @@ async function main() {
         otherPlaceholder: qt.otherPlaceholder || null,
         points: qt.points,
         order: qt.order,
+        dependsOn: qt.dependsOn || undefined,
       },
     });
   }

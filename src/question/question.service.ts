@@ -159,7 +159,7 @@ export class QuestionService {
     const question = await this.prisma.passportQuestion.findUnique({
       where: { id: questionId },
       include: {
-        questionTemplate: { select: { points: true, title: true } },
+        questionTemplate: { select: { points: true, title: true, order: true } },
         passportSectionTask: {
           include: {
             passportSection: {
@@ -322,8 +322,21 @@ export class QuestionService {
 
     await this.prisma.passportQuestion.update({
       where: { id: questionId },
-      data: { status: "COMPLETED" },
+      data: { status: "COMPLETED", skipped: false },
     });
+
+    // Cross-question skip (client report, 2026-12-08): auto-complete or
+    // revive sibling questions in this task whose QuestionTemplate.dependsOn
+    // points at this one — e.g. "no heating system" skips the later
+    // type/install-date/service-history questions. Never let this block the
+    // answer save that already succeeded.
+    this.evaluateDependentQuestions(
+      question.passportSectionTaskId,
+      question.questionTemplate.order,
+      answerJson ?? answerText,
+    ).catch((err) =>
+      console.error('[DependsOn] evaluation failed:', err?.message ?? err),
+    );
 
     // Counts today toward the daily-activity streak regardless of whether
     // this question was already answered before — any real interaction on
@@ -362,6 +375,71 @@ export class QuestionService {
     }
 
     return { success: true, pointsAwarded };
+  }
+
+  // Re-evaluates every sibling question in the same task whose
+  // QuestionTemplate.dependsOn references `triggerOrder` (the QuestionTemplate
+  // order of the question that was just answered). A sibling whose own
+  // answer isn't required by the trigger value is auto-marked COMPLETED +
+  // skipped so task completion isn't blocked on a question that no longer
+  // applies; one that was previously skipped but is now required is
+  // reverted to PENDING so the user is actually asked. A sibling the user
+  // has genuinely answered (skipped === false, status COMPLETED) is never
+  // touched here.
+  // Normalizes a saved answer (RADIO string, CHECKBOX array, or CHECKBOX
+  // {values, otherText} object) down to the list of selected option values
+  // so dependsOn.showOnValues can be checked the same way regardless of
+  // the trigger question's type.
+  private normalizeAnswerValues(raw: any): string[] {
+    if (raw == null) return [];
+    if (typeof raw === 'string') return [raw];
+    if (Array.isArray(raw)) return raw;
+    if (typeof raw === 'object') {
+      if (Array.isArray(raw.values)) return raw.values;
+      if (typeof raw.value === 'string') return [raw.value];
+    }
+    return [];
+  }
+
+  private async evaluateDependentQuestions(
+    passportSectionTaskId: string,
+    triggerOrder: number,
+    triggerAnswer: any,
+  ) {
+    const triggerValues = this.normalizeAnswerValues(triggerAnswer);
+
+    const siblings = await this.prisma.passportQuestion.findMany({
+      where: { passportSectionTaskId },
+      select: {
+        id: true,
+        status: true,
+        skipped: true,
+        questionTemplate: { select: { dependsOn: true } },
+      },
+    });
+
+    for (const sibling of siblings) {
+      const dependsOn = sibling.questionTemplate.dependsOn as
+        | { order?: number; showOnValues?: string[] }
+        | null;
+      if (!dependsOn || dependsOn.order !== triggerOrder) continue;
+
+      const satisfied =
+        Array.isArray(dependsOn.showOnValues) &&
+        triggerValues.some((v) => dependsOn.showOnValues!.includes(v));
+
+      if (!satisfied && !sibling.skipped) {
+        await this.prisma.passportQuestion.update({
+          where: { id: sibling.id },
+          data: { status: 'COMPLETED', skipped: true },
+        });
+      } else if (satisfied && sibling.skipped) {
+        await this.prisma.passportQuestion.update({
+          where: { id: sibling.id },
+          data: { status: 'PENDING', skipped: false },
+        });
+      }
+    }
   }
 
   async uploadQuestionFile(questionId: string, userId: string, file: any) {

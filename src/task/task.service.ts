@@ -103,6 +103,7 @@ export class TaskService {
             externalLink: true,
             otherPlaceholder: true,
             points: true,
+            dependsOn: true,
           },
         },
         answer: {
@@ -156,6 +157,12 @@ export class TaskService {
           this.resolveFileUrl(question.answer.fileUrl, userId)
         : null,
       completed: question.status === 'COMPLETED',
+      // Cross-question skip (client report, 2026-12-08): auto-completed
+      // because its trigger question's answer made it not applicable (e.g.
+      // "no heating system") — frontends skip over this in question
+      // navigation rather than presenting it.
+      skipped: question.skipped,
+      dependsOn: question.questionTemplate.dependsOn ?? null,
     }));
 
     return transformedQuestions;

@@ -1212,6 +1212,14 @@ model QuestionTemplate {
   parts               Json?
   fields              Json?
   autoSaveOn          Json?
+  // Cross-question skip (client report, 2026-12-08): "no heating system"
+  // doesn't skip the later type/install-date questions. Shape:
+  // { order: number, showOnValues: string[] } — order refers to another
+  // QuestionTemplate's `order` within the same task; this question is
+  // auto-skipped unless that question's saved answer is one of
+  // showOnValues. Mirrors parts[].conditionalOn/showOnValues, just scoped
+  // to a sibling QuestionTemplate instead of a sibling MULTIPART part.
+  dependsOn           Json?
   // Publish-readiness classification, one entry per answerable slot (one
   // per parts[] entry for MULTIPART, or a single order:1 entry otherwise).
   // See src/common/passport-readiness.ts for the shape and how it's read.
@@ -1416,6 +1424,11 @@ model PassportQuestion {
   passportSectionTaskId String
   questionTemplateId    String
   status                QuestionStatus      @default(PENDING)
+  // True when this question's own trigger answer made it not-applicable
+  // (QuestionTemplate.dependsOn) and it was auto-marked COMPLETED rather
+  // than answered — distinguishes "not applicable" from a real answer so
+  // it can be reverted to PENDING if the trigger answer changes back.
+  skipped               Boolean             @default(false)
   createdAt             DateTime            @default(now())
   passportSectionTask   PassportSectionTask @relation(fields: [passportSectionTaskId], references: [id], onDelete: Cascade)
   questionTemplate      QuestionTemplate    @relation(fields: [questionTemplateId], references: [id])
