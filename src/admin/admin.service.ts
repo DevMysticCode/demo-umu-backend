@@ -58,6 +58,62 @@ export class AdminService {
     return { deleted, notFound };
   }
 
+  // One-off (2026-12-09): fixes QuestionTemplate date-picker options whose
+  // label promises a year-only picker ("Select year", "...in what year...")
+  // but whose dateFormat is actually 'fullDate' or 'monthYear' - the same
+  // mistyped-config bug found and fixed for solar_panels in a prior session,
+  // then independently reported again against building_works. Matches by
+  // content pattern (hasDate + label text), not by row id, so it's safe to
+  // run against any environment's QuestionTemplate table and is a no-op once
+  // applied. dryRun just reports what WOULD change.
+  async fixYearDateFormats(
+    dryRun: boolean,
+  ): Promise<Array<{ sectionKey: string; taskKey: string; id: string; scope: string; before: any; after: any }>> {
+    const qs = await this.prisma.questionTemplate.findMany();
+    const changes: Array<{ sectionKey: string; taskKey: string; id: string; scope: string; before: any; after: any }> = [];
+
+    const isMismatch = (o: any) =>
+      o?.hasDate &&
+      (o.dateFormat === 'fullDate' || o.dateFormat === 'monthYear') &&
+      /year/i.test(o.label || '') &&
+      !/month\s*(and|&)?\s*year/i.test(o.label || '');
+
+    const fixOne = (o: any) => ({ ...o, dateFormat: 'year', datePlaceholder: 'Select year' });
+
+    for (const q of qs) {
+      if (Array.isArray(q.options) && q.options.some(isMismatch)) {
+        const before = q.options;
+        const after = q.options.map((o: any) => (isMismatch(o) ? fixOne(o) : o));
+        changes.push({ sectionKey: q.sectionKey, taskKey: q.taskKey, id: q.id, scope: 'top-level', before, after });
+        if (!dryRun) {
+          await this.prisma.questionTemplate.update({ where: { id: q.id }, data: { options: after } });
+        }
+      }
+      if (Array.isArray(q.parts)) {
+        let anyPartChanged = false
+        const newParts = q.parts.map((p: any) => {
+          if (Array.isArray(p.options) && p.options.some(isMismatch)) {
+            changes.push({
+              sectionKey: q.sectionKey,
+              taskKey: q.taskKey,
+              id: q.id,
+              scope: `part:${p.partKey}`,
+              before: p.options,
+              after: p.options.map((o: any) => (isMismatch(o) ? fixOne(o) : o)),
+            })
+            anyPartChanged = true
+            return { ...p, options: p.options.map((o: any) => (isMismatch(o) ? fixOne(o) : o)) }
+          }
+          return p
+        })
+        if (anyPartChanged && !dryRun) {
+          await this.prisma.questionTemplate.update({ where: { id: q.id }, data: { parts: newParts } })
+        }
+      }
+    }
+    return changes
+  }
+
   // Read-only: every FounderNumber row, for reviewing before a one-off
   // sequence reset — RDS has no other query access from outside the VPC.
   async listFounderNumbers(): Promise<

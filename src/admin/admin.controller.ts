@@ -94,6 +94,29 @@ export class AdminController {
     return this.adminService.deleteUsersByEmail(emails);
   }
 
+  /** One-off (2026-12-09): fix QuestionTemplate date-picker options whose
+   * label promises "year" but whose dateFormat is fullDate/monthYear.
+   * ?dryRun=true (default) just reports what would change; ?dryRun=false
+   * applies it. Matches by content, not row id - safe on any environment,
+   * no-op once applied. */
+  @Post('maintenance/fix-year-date-formats')
+  @ApiOperation({ summary: 'Fix mistyped year date-picker options (admin, one-off)', description: 'Finds QuestionTemplate options whose label promises a year-only picker but whose dateFormat is fullDate/monthYear, and corrects dateFormat/datePlaceholder to year. Defaults to a dry run.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'Every row that matched (or was fixed), with before/after option arrays.' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async fixYearDateFormats(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/fix-year-date-formats');
+    const isDryRun = dryRun !== 'false';
+    const changes = await this.adminService.fixYearDateFormats(isDryRun);
+    return { dryRun: isDryRun, matchCount: changes.length, changes };
+  }
+
   /** Read-only: every FounderNumber row, for reviewing before a one-off
    * sequence reset. */
   @Get('founder-numbers')
