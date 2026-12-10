@@ -317,4 +317,51 @@ export class AdminService {
     this.logger.warn(`setAdminRole: ${email} isAdmin=${isAdmin}`);
     return { email, isAdmin };
   }
+
+  // Read-only: the live DB regularly diverges from prisma/seed.ts after
+  // iterative admin-endpoint edits (personal vs. client production content
+  // have drifted independently more than once), so content fixes are
+  // written against what's actually here, not what the seed file says.
+  async listQuestionTemplates(sectionKey: string, taskKey?: string) {
+    return this.prisma.questionTemplate.findMany({
+      where: { sectionKey, ...(taskKey ? { taskKey } : {}) },
+      orderBy: [{ taskKey: 'asc' }, { order: 'asc' }],
+    });
+  }
+
+  // One-off (2026-12-10, client report): the "How is the property heated?"
+  // checkbox let "No central heating" be ticked alongside "Mains gas" etc at
+  // the same time - contradictory data, and the UI had no way to express
+  // "these are mutually exclusive". Marks that option `exclusive: true`;
+  // CheckboxQuestion.vue clears every other pick when an exclusive option is
+  // chosen (and vice versa). Matches by option value, not row id - safe on
+  // any environment, no-op once applied.
+  async fixCentralHeatingExclusive(
+    dryRun: boolean,
+  ): Promise<{ action: string }> {
+    const q = await this.prisma.questionTemplate.findFirst({
+      where: { sectionKey: 'services', taskKey: 'central_heating', order: 1 },
+    });
+    if (!q || !Array.isArray(q.options)) {
+      return { action: 'services/central_heating order 1 not found — nothing to do' };
+    }
+    const options = q.options as any[];
+    const target = options.find((o) => o.value === 'no_heating');
+    if (!target) {
+      return { action: '"no_heating" option not found — nothing to do' };
+    }
+    if (target.exclusive === true) {
+      return { action: '"No central heating" is already exclusive — no-op' };
+    }
+    if (!dryRun) {
+      const newOptions = options.map((o) =>
+        o.value === 'no_heating' ? { ...o, exclusive: true } : o,
+      );
+      await this.prisma.questionTemplate.update({
+        where: { id: q.id },
+        data: { options: newOptions },
+      });
+    }
+    return { action: 'marked "No central heating" exclusive' };
+  }
 }

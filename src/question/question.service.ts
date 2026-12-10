@@ -328,15 +328,24 @@ export class QuestionService {
     // Cross-question skip (client report, 2026-12-08): auto-complete or
     // revive sibling questions in this task whose QuestionTemplate.dependsOn
     // points at this one — e.g. "no heating system" skips the later
-    // type/install-date/service-history questions. Never let this block the
-    // answer save that already succeeded.
-    this.evaluateDependentQuestions(
-      question.passportSectionTaskId,
-      question.questionTemplate.order,
-      answerJson ?? answerText,
-    ).catch((err) =>
-      console.error('[DependsOn] evaluation failed:', err?.message ?? err),
-    );
+    // type/install-date/service-history questions. Must be awaited, not
+    // fire-and-forget: the frontend re-fetches this task's question list
+    // immediately after this call returns (to advance to the next question),
+    // and a fire-and-forget write here raced that fetch, so the skip
+    // sometimes hadn't landed yet and the already-answered-away question
+    // still showed up (client report, 2026-12-10 - same race pattern as the
+    // pathways fix above, which this one was never given). A failure here
+    // still shouldn't fail the answer save that already succeeded, so it's
+    // wrapped rather than left to propagate.
+    try {
+      await this.evaluateDependentQuestions(
+        question.passportSectionTaskId,
+        question.questionTemplate.order,
+        answerJson ?? answerText,
+      );
+    } catch (err) {
+      console.error('[DependsOn] evaluation failed:', err?.message ?? err);
+    }
 
     // Counts today toward the daily-activity streak regardless of whether
     // this question was already answered before — any real interaction on

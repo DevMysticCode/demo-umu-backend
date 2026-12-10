@@ -162,6 +162,54 @@ export class AdminController {
     return { dryRun: isDryRun, ...result };
   }
 
+  /** Read-only: raw QuestionTemplate rows for a section/task, for reviewing
+   * content before writing a one-off fix (the live DB often diverges from
+   * prisma/seed.ts after iterative admin-endpoint edits, so this is read
+   * fresh rather than assumed from the seed file). */
+  @Get('maintenance/question-templates')
+  @ApiOperation({ summary: 'List QuestionTemplate rows (admin, read-only)', description: 'Returns raw QuestionTemplate rows for a sectionKey/taskKey, ordered by `order` — for reviewing live content before writing a one-off fix.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'sectionKey', required: true })
+  @ApiQuery({ name: 'taskKey', required: false, description: 'Omit to list every task in the section.' })
+  @ApiResponse({ status: 200, description: 'Matching QuestionTemplate rows.' })
+  @ApiResponse({ status: 400, description: 'sectionKey is missing.' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async listQuestionTemplates(
+    @Headers('x-admin-secret') secret: string,
+    @Query('sectionKey') sectionKey: string,
+    @Query('taskKey') taskKey: string | undefined,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'GET /admin/maintenance/question-templates');
+    if (!sectionKey) {
+      throw new BadRequestException('sectionKey is required');
+    }
+    return this.adminService.listQuestionTemplates(sectionKey, taskKey);
+  }
+
+  /** One-off (2026-12-10): make the "No central heating" checkbox option
+   * exclusive of every other option in the same question (can't have both
+   * "Mains gas" and "No central heating" selected at once). Idempotent.
+   * ?dryRun=true (default) reports what would change; ?dryRun=false applies. */
+  @Post('maintenance/fix-central-heating-exclusive')
+  @ApiOperation({ summary: 'Make "No central heating" exclusive (admin, one-off)', description: 'Marks the "No central heating" checkbox option (services/central_heating) as exclusive of every other option in the same question. Idempotent - safe to re-run. Defaults to a dry run.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'Whether the option was found/already fixed/fixed.' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async fixCentralHeatingExclusive(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/fix-central-heating-exclusive');
+    const isDryRun = dryRun !== 'false';
+    const result = await this.adminService.fixCentralHeatingExclusive(isDryRun);
+    return { dryRun: isDryRun, ...result };
+  }
+
   /** Read-only: every FounderNumber row, for reviewing before a one-off
    * sequence reset. */
   @Get('founder-numbers')
