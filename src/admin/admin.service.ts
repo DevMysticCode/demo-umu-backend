@@ -98,6 +98,26 @@ export class AdminService {
     return { dryRun: false, email, passportCount: passportIds.length, passportIds };
   }
 
+  async listQuestionTemplateAnswers(questionTemplateId: string) {
+    const rows = await this.prisma.passportQuestion.findMany({
+      where: { questionTemplateId },
+      select: {
+        id: true,
+        status: true,
+        skipped: true,
+        passportSectionTask: { select: { passportSection: { select: { passportId: true } } } },
+        answer: { select: { answerText: true, answerJson: true, fileUrl: true } },
+      },
+    });
+    return rows.map((r) => ({
+      passportQuestionId: r.id,
+      passportId: r.passportSectionTask.passportSection.passportId,
+      status: r.status,
+      skipped: r.skipped,
+      answer: r.answer,
+    }));
+  }
+
   async listPropertyPassports(propertyId: string) {
     const passports = await this.prisma.passport.findMany({
       where: { propertyId },

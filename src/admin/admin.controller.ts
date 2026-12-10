@@ -115,6 +115,25 @@ export class AdminController {
     return this.adminService.deleteUserPassportsByEmail(email, dryRun !== 'false');
   }
 
+  /** Read-only: every saved answer to one QuestionTemplate, across every
+   * passport - for reviewing before a type/shape migration (e.g. RADIO to
+   * MULTIPART) that needs to carry existing answers forward correctly. */
+  @Get('question-templates/:id/answers')
+  @ApiOperation({ summary: 'List every saved answer to one QuestionTemplate (admin)', description: 'Read-only. For reviewing existing answer shapes before a type/structure migration.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiParam({ name: 'id', description: 'QuestionTemplate id' })
+  @ApiResponse({ status: 200, description: 'Every PassportQuestion/QuestionAnswer pair for this template.' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async listQuestionTemplateAnswers(
+    @Headers('x-admin-secret') secret: string,
+    @Param('id') id: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'GET /admin/question-templates/:id/answers');
+    return this.adminService.listQuestionTemplateAnswers(id);
+  }
+
   /** Read-only: list every Passport tied to a property - owner, type,
    * status, and who collaborates/has buyer access on it - so a "why does
    * this still show up" report can be traced to the exact row and
