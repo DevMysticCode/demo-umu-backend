@@ -366,6 +366,59 @@ export class AdminController {
     return { dryRun: isDryRun, ...result };
   }
 
+  /** One-off (2026-12-10, client report): a few RADIO questions carry the
+   * TA6 paper-form "Attached / To follow / None" options with no actual
+   * upload wired to "Attached" - selecting it just autosaves and advances,
+   * with nothing anywhere that asks for the file. Inserts a real UPLOAD
+   * question right after each one, shown only when the trigger was
+   * answered "attached" (QuestionTemplate.dependsOn), and retrofits it onto
+   * every existing passport with the correct skipped state for that
+   * passport's own already-saved answer. Idempotent, content-matched.
+   * ?dryRun=true (default) reports what would change; ?dryRun=false applies. */
+  @Post('maintenance/fix-attached-without-upload')
+  @ApiOperation({ summary: 'Add a real upload question after each "Attached" RADIO (admin, one-off)', description: 'Inserts an UPLOAD QuestionTemplate right after each TA6-style "Attached / To follow / None" RADIO question, wired via dependsOn so it only shows when answered "attached", and retrofits it onto existing passports with the correct skipped state. Idempotent - safe to re-run. Defaults to a dry run.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async fixAttachedWithoutUpload(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/fix-attached-without-upload');
+    const isDryRun = dryRun !== 'false';
+    const result = await this.adminService.fixAttachedWithoutUpload(isDryRun);
+    return { dryRun: isDryRun, ...result };
+  }
+
+  /** One-off (2026-12-10): fixturesAndFittings/curtains_and_curtain_rails
+   * asks each room's Included/Excluded/None gate twice (standalone RADIO +
+   * embedded again inside its own price/photo follow-up MULTIPART, whose
+   * other parts aren't conditioned on it at all). Strips the embedded
+   * duplicate, wires the follow-up's dependsOn to the standalone gate, and
+   * gives every row in the task a unique sequential order (7 of them
+   * currently collide at order=1). Idempotent, content-matched.
+   * ?dryRun=true (default) reports what would change; ?dryRun=false applies. */
+  @Post('maintenance/fix-curtains-room-structure')
+  @ApiOperation({ summary: 'Fix curtains_and_curtain_rails room gate/follow-up structure (admin, one-off)', description: "Strips the embedded duplicate room gate from each price/photo follow-up MULTIPART, wires dependsOn to the standalone gate so the follow-up only shows when the room's curtains are included/excluded (not when marked none), and fixes the order-1 collisions across 7 rows. Idempotent - safe to re-run. Defaults to a dry run." })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async fixCurtainsRoomStructure(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/fix-curtains-room-structure');
+    const isDryRun = dryRun !== 'false';
+    const result = await this.adminService.fixCurtainsRoomStructure(isDryRun);
+    return { dryRun: isDryRun, ...result };
+  }
+
   /** Read-only: every FounderNumber row, for reviewing before a one-off
    * sequence reset. */
   @Get('founder-numbers')

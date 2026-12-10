@@ -155,6 +155,18 @@ export const DUPLICATE_QUESTION_RULES: Array<{
     dropDescription: 'A person or company that the tenants control',
     keepTitle: 'Is the freehold owned by a person or company that is controlled by the tenants?',
   },
+  // Found in a follow-up sweep (2026-12-10) after a client report about the
+  // task's unrelated "Attached" questions — same title at orders 1 and 2,
+  // order 1 has readiness tracking (the usual disambiguator), order 2 does
+  // not.
+  {
+    sectionKey: 'occupiers',
+    taskKey: 'vacant_possession',
+    order: 2,
+    dropTitle: 'Is the property being sold with vacant possession?',
+    dropDescription: 'If yes, have all the occupiers over the age of 17 agreed to leave prior to completion?',
+    keepTitle: 'Is the property being sold with vacant possession? (order 1, readiness-tracked)',
+  },
 ];
 
 // A second, narrower duplicate shape found in the same full-sweep audit
@@ -205,6 +217,23 @@ export const EXACT_DUPLICATE_RULES: Array<{
     description: 'The signed/served copy given to the tenant — keep proof of service.',
     type: 'DATE',
     dropOrder: 2,
+    keepOrder: 1,
+  },
+  // fixturesAndFittings/curtains_and_curtain_rails has a wholesale duplicate
+  // "Other Rooms" repeatable item-entry form (same 5 parts: Item Name,
+  // Item Description, Inclusion Status, price, photo) seeded twice under
+  // different framing copy (curtains vs hardware) - found in the full-sweep
+  // audit alongside the room gate/follow-up structural bug (see
+  // curtain-room-rules.ts). Matched on the repeatable flag plus identical
+  // parts shape, not just title, since "Other Rooms" alone isn't unique
+  // enough across this task.
+  {
+    sectionKey: 'fixturesAndFittings',
+    taskKey: 'curtains_and_curtain_rails',
+    title: 'Other Rooms',
+    description: 'Hardware systems for hanging curtains in additional rooms not listed in previous sections',
+    type: 'MULTIPART',
+    dropOrder: 8,
     keepOrder: 1,
   },
 ];

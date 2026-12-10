@@ -7,6 +7,11 @@ import {
   EXACT_DUPLICATE_RULES,
   MISTITLED_QUESTION_RULES,
 } from './duplicate-question-rules';
+import { ATTACHED_UPLOAD_RULES } from './attached-upload-rules';
+import {
+  CURTAIN_ROOM_RULES,
+  CURTAIN_OTHER_ROOMS_FINAL_ORDER,
+} from './curtain-room-rules';
 
 @Injectable()
 export class AdminService {
@@ -479,6 +484,187 @@ export class AdminService {
       if (!dryRun) {
         await this.prisma.questionTemplate.update({ where: { id: q.id }, data: { title: '' } });
       }
+    }
+
+    return { actions };
+  }
+
+  // See attached-upload-rules.ts — inserts a real UPLOAD question right
+  // after each trigger RADIO, wired via dependsOn so it only shows when the
+  // trigger was answered "attached". Idempotent: skips a rule whose
+  // follow-up already exists (matched by dependsOn.order + type, not row
+  // id), so safe to re-run.
+  async fixAttachedWithoutUpload(dryRun: boolean): Promise<{ actions: string[] }> {
+    const actions: string[] = [];
+
+    for (const rule of ATTACHED_UPLOAD_RULES) {
+      const label = `${rule.sectionKey}/${rule.taskKey}::${rule.triggerOrder}`;
+      const siblings = await this.prisma.questionTemplate.findMany({
+        where: { sectionKey: rule.sectionKey, taskKey: rule.taskKey },
+      });
+
+      const trigger = siblings.find((s) => s.order === rule.triggerOrder && s.title === rule.triggerTitle);
+      if (!trigger) {
+        actions.push(`${label}: trigger question not found or content changed - skipped`);
+        continue;
+      }
+
+      const already = siblings.find((s) => {
+        const d = s.dependsOn as { order?: number; showOnValues?: string[] } | null;
+        return s.type === 'UPLOAD' && d?.order === rule.triggerOrder;
+      });
+      if (already) {
+        actions.push(`${label}: upload follow-up already exists - nothing to do`);
+        continue;
+      }
+
+      if (dryRun) {
+        actions.push(`${label}: would insert UPLOAD follow-up "${rule.uploadTitle}" (dependsOn trigger="attached")`);
+        continue;
+      }
+
+      // Make room right after the trigger — shift everything after it up by
+      // one, highest order first so no two rows are momentarily equal.
+      const toShift = siblings.filter((s) => s.order > rule.triggerOrder).sort((a, b) => b.order - a.order);
+      for (const row of toShift) {
+        await this.prisma.questionTemplate.update({ where: { id: row.id }, data: { order: row.order + 1 } });
+      }
+
+      const created = await this.prisma.questionTemplate.create({
+        data: {
+          sectionKey: rule.sectionKey,
+          taskKey: rule.taskKey,
+          title: rule.uploadTitle,
+          description: rule.uploadDescription,
+          type: 'UPLOAD',
+          order: rule.triggerOrder + 1,
+          points: 0,
+          dependsOn: { order: rule.triggerOrder, showOnValues: ['attached'] },
+          readiness: [{ order: 1, milestone: 60, blockerTrigger: null, blocksPublication: 'no' }],
+        },
+      });
+
+      // Retrofit onto existing passports that already have this task,
+      // seeding the correct skipped state from each one's own already-saved
+      // answer to the trigger question (same rule evaluateDependentQuestions
+      // uses) so an existing "To follow"/"None" answer doesn't suddenly
+      // surface a new, inapplicable upload ask.
+      const taskInstances = await this.prisma.passportSectionTask.findMany({
+        where: { key: rule.taskKey, passportSection: { key: rule.sectionKey } },
+        select: { id: true },
+      });
+      let retrofitted = 0;
+      for (const task of taskInstances) {
+        const exists = await this.prisma.passportQuestion.findFirst({
+          where: { passportSectionTaskId: task.id, questionTemplateId: created.id },
+        });
+        if (exists) continue;
+
+        const triggerInstance = await this.prisma.passportQuestion.findFirst({
+          where: { passportSectionTaskId: task.id, questionTemplateId: trigger.id },
+          include: { answer: true },
+        });
+        const raw = triggerInstance?.answer?.answerJson ?? triggerInstance?.answer?.answerText;
+        const values = this.normalizeAnswerValues(raw);
+        const satisfied = values.includes('attached');
+
+        await this.prisma.passportQuestion.create({
+          data: {
+            passportSectionTaskId: task.id,
+            questionTemplateId: created.id,
+            status: satisfied ? 'PENDING' : 'COMPLETED',
+            skipped: !satisfied,
+          },
+        });
+        retrofitted++;
+      }
+
+      actions.push(
+        `${label}: inserted UPLOAD follow-up "${rule.uploadTitle}" (order ${rule.triggerOrder + 1}), retrofitted onto ${retrofitted} existing passport(s)`,
+      );
+    }
+
+    return { actions };
+  }
+
+  private normalizeAnswerValues(raw: any): string[] {
+    if (raw == null) return [];
+    if (typeof raw === 'string') return [raw];
+    if (Array.isArray(raw)) return raw;
+    if (typeof raw === 'object') {
+      if (Array.isArray(raw.values)) return raw.values;
+      if (typeof raw.value === 'string') return [raw.value];
+    }
+    return [];
+  }
+
+  // See curtain-room-rules.ts.
+  async fixCurtainsRoomStructure(dryRun: boolean): Promise<{ actions: string[] }> {
+    const actions: string[] = [];
+    const sectionKey = 'fixturesAndFittings';
+    const taskKey = 'curtains_and_curtain_rails';
+
+    const rows = await this.prisma.questionTemplate.findMany({ where: { sectionKey, taskKey } });
+
+    for (const rule of CURTAIN_ROOM_RULES) {
+      const label = `${sectionKey}/${taskKey}::"${rule.gateTitle}"`;
+      const gate = rows.find((r) => r.type === 'RADIO' && r.title === rule.gateTitle);
+      const followup = rows.find((r) => {
+        const parts = Array.isArray(r.parts) ? (r.parts as any[]) : null;
+        return r.type === 'MULTIPART' && parts?.[0]?.title === rule.gateTitle;
+      });
+
+      if (!gate || !followup) {
+        actions.push(`${label}: gate or follow-up not found - skipped`);
+        continue;
+      }
+
+      const parts = followup.parts as any[];
+      if (parts.length <= 2) {
+        actions.push(`${label}: already fixed - nothing to do`);
+        continue;
+      }
+
+      if (dryRun) {
+        actions.push(
+          `${label}: would strip embedded gate part, wire follow-up dependsOn to gate (order ${rule.gateFinalOrder}), reorder gate=${rule.gateFinalOrder}/follow-up=${rule.followupFinalOrder}`,
+        );
+        continue;
+      }
+
+      const newParts = parts
+        .slice(1)
+        .map((p, i) => ({ ...p, order: i + 1 }));
+
+      await this.prisma.questionTemplate.update({
+        where: { id: followup.id },
+        data: {
+          parts: newParts,
+          dependsOn: { order: rule.gateFinalOrder, showOnValues: ['included', 'excluded'] },
+          order: rule.followupFinalOrder,
+        },
+      });
+      await this.prisma.questionTemplate.update({
+        where: { id: gate.id },
+        data: { order: rule.gateFinalOrder },
+      });
+
+      actions.push(
+        `${label}: stripped embedded gate part, wired follow-up dependsOn to gate (order ${rule.gateFinalOrder}), reordered gate=${rule.gateFinalOrder}/follow-up=${rule.followupFinalOrder}`,
+      );
+    }
+
+    const otherRooms = rows.find((r) => r.type === 'MULTIPART' && r.title === 'Other Rooms' && r.order !== 8);
+    if (otherRooms && otherRooms.order !== CURTAIN_OTHER_ROOMS_FINAL_ORDER) {
+      if (!dryRun) {
+        await this.prisma.questionTemplate.update({
+          where: { id: otherRooms.id },
+          data: { order: CURTAIN_OTHER_ROOMS_FINAL_ORDER },
+        });
+      }
+      actions.push(
+        `${sectionKey}/${taskKey}::"Other Rooms": ${dryRun ? 'would reorder' : 'reordered'} to ${CURTAIN_OTHER_ROOMS_FINAL_ORDER}`,
+      );
     }
 
     return { actions };
