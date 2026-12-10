@@ -2,6 +2,7 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { purgeUserFiles } from '../common/purge-user-files';
 import { HELP_TEXT_RULES } from './help-text-rules';
+import { DUPLICATE_QUESTION_RULES } from './duplicate-question-rules';
 
 @Injectable()
 export class AdminService {
@@ -259,6 +260,54 @@ export class AdminService {
       }
     } else {
       actions.push('chancel_search already exists');
+    }
+
+    return { actions };
+  }
+
+  // One-off (2026-12-10, client report): removes QuestionTemplate rows
+  // duplicated at the same (sectionKey, taskKey, order) — a batch of rows
+  // where the same question exists twice, once as the original
+  // readiness-tracked row and once as a later "title: / description:"
+  // split with readiness left null. Matched by exact content against
+  // DUPLICATE_QUESTION_RULES, never by row id - a no-op anywhere the
+  // duplicate doesn't exist (e.g. the personal/demo DB, which was never
+  // affected). The readiness===null check disambiguates the handful of
+  // rules whose drop/keep rows share a blank MULTIPART title.
+  async fixDuplicateQuestions(
+    dryRun: boolean,
+  ): Promise<{ actions: string[] }> {
+    const actions: string[] = [];
+
+    for (const rule of DUPLICATE_QUESTION_RULES) {
+      const candidates = await this.prisma.questionTemplate.findMany({
+        where: { sectionKey: rule.sectionKey, taskKey: rule.taskKey, order: rule.order },
+      });
+      const drop = candidates.find(
+        (c) =>
+          c.title === rule.dropTitle &&
+          (c.description ?? null) === rule.dropDescription &&
+          c.readiness === null,
+      );
+      const label = `${rule.sectionKey}/${rule.taskKey}::${rule.order}`;
+      if (!drop) {
+        actions.push(`${label}: duplicate already absent - nothing to do`);
+        continue;
+      }
+      const answered = await this.prisma.passportQuestion.count({
+        where: { questionTemplateId: drop.id, answer: { isNot: null } },
+      });
+      if (answered > 0) {
+        actions.push(
+          `${label}: SKIPPED - ${answered} passport(s) already answered the duplicate; needs manual review before removal`,
+        );
+        continue;
+      }
+      actions.push(`${label}: delete duplicate (keeping "${rule.keepTitle}")`);
+      if (!dryRun) {
+        await this.prisma.passportQuestion.deleteMany({ where: { questionTemplateId: drop.id } });
+        await this.prisma.questionTemplate.delete({ where: { id: drop.id } });
+      }
     }
 
     return { actions };

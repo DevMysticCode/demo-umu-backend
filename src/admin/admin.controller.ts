@@ -210,6 +210,29 @@ export class AdminController {
     return { dryRun: isDryRun, ...result };
   }
 
+  /** One-off (2026-12-10): remove duplicate QuestionTemplate rows - the
+   * same question seeded twice at the same section/task/order, once as
+   * the readiness-tracked original and once as a later "title: /
+   * description:" split with no readiness. Idempotent, content-matched.
+   * ?dryRun=true (default) reports what would change; ?dryRun=false applies. */
+  @Post('maintenance/fix-duplicate-questions')
+  @ApiOperation({ summary: 'Remove duplicate QuestionTemplate rows (admin, one-off)', description: 'Removes QuestionTemplate rows duplicated at the same sectionKey/taskKey/order, matched by exact title/description content. Idempotent - safe to re-run. Defaults to a dry run.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async fixDuplicateQuestions(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/fix-duplicate-questions');
+    const isDryRun = dryRun !== 'false';
+    const result = await this.adminService.fixDuplicateQuestions(isDryRun);
+    return { dryRun: isDryRun, ...result };
+  }
+
   /** Read-only: every FounderNumber row, for reviewing before a one-off
    * sequence reset. */
   @Get('founder-numbers')
