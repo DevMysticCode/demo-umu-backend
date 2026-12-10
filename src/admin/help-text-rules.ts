@@ -1506,5 +1506,14 @@ export const HELP_TEXT_RULES: Array<{ match: Record<string, string>; helpText: s
       "title": "Please supply a copy of the document:"
     },
     "helpText": "Upload the compliance certificate or supporting document for the heating system referred to above."
+  },
+  {
+    "match": {
+      "sectionKey": "ownershipProfile",
+      "taskKey": "give_your_home_a_story",
+      "scope": "top-level",
+      "title": "What is your asking price for the property?"
+    },
+    "helpText": "Your rough asking price expectation - this helps set buyer expectations early and isn't a binding figure."
   }
 ];
