@@ -233,6 +233,51 @@ export class AdminController {
     return { dryRun: isDryRun, ...result };
   }
 
+  /** One-off (2026-12-10): companion to fix-duplicate-questions for the
+   * narrower "same content, different order, both readiness-tracked"
+   * duplicate shape. Idempotent, content-matched.
+   * ?dryRun=true (default) reports what would change; ?dryRun=false applies. */
+  @Post('maintenance/fix-exact-duplicate-questions')
+  @ApiOperation({ summary: 'Remove exact-duplicate QuestionTemplate rows (admin, one-off)', description: 'Removes QuestionTemplate rows with identical title/description/type seeded twice at two different order numbers in the same task. Idempotent - safe to re-run. Defaults to a dry run.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async fixExactDuplicateQuestions(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/fix-exact-duplicate-questions');
+    const isDryRun = dryRun !== 'false';
+    const result = await this.adminService.fixExactDuplicateQuestions(isDryRun);
+    return { dryRun: isDryRun, ...result };
+  }
+
+  /** One-off (2026-12-10): clears a stray top-level title on a couple of
+   * fixturesAndFittings/outdoor_area MULTIPART rows left over from
+   * copy-paste seeding (e.g. a Greenhouse question mistitled "Bedroom 3").
+   * Cosmetic only - doesn't change what renders. Idempotent.
+   * ?dryRun=true (default) reports what would change; ?dryRun=false applies. */
+  @Post('maintenance/fix-mistitled-questions')
+  @ApiOperation({ summary: 'Clear stray MULTIPART titles (admin, one-off)', description: 'Blanks a stray top-level title on a couple of outdoor_area MULTIPART rows left over from copy-paste seeding. Cosmetic only. Idempotent - safe to re-run. Defaults to a dry run.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async fixMistitledQuestions(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/fix-mistitled-questions');
+    const isDryRun = dryRun !== 'false';
+    const result = await this.adminService.fixMistitledQuestions(isDryRun);
+    return { dryRun: isDryRun, ...result };
+  }
+
   /** Read-only: every FounderNumber row, for reviewing before a one-off
    * sequence reset. */
   @Get('founder-numbers')

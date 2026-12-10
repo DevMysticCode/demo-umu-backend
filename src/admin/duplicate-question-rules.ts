@@ -156,3 +156,89 @@ export const DUPLICATE_QUESTION_RULES: Array<{
     keepTitle: 'Is the freehold owned by a person or company that is controlled by the tenants?',
   },
 ];
+
+// A second, narrower duplicate shape found in the same full-sweep audit
+// (2026-12-10): the exact same question (same title, description AND type)
+// seeded twice in one task under two different `order` numbers, both with
+// readiness tracking (so the DUPLICATE_QUESTION_RULES readiness===null
+// disambiguator doesn't apply here) - e.g. "Does the seller contribute to
+// the cost of maintaining the building?" asked at both order 4 and order
+// 11 of leasehold/maintenance_and_service_charges. Matched by exact
+// content, with the specific `dropOrder` to remove - not by row id, so
+// this is safe to run on any environment.
+export const EXACT_DUPLICATE_RULES: Array<{
+  sectionKey: string;
+  taskKey: string;
+  title: string;
+  description: string | null;
+  type: string;
+  dropOrder: number;
+  keepOrder: number;
+}> = [
+  {
+    sectionKey: 'leasehold',
+    taskKey: 'maintenance_and_service_charges',
+    title: 'Does the seller contribute to the cost of maintaining the building?',
+    description: null,
+    type: 'RADIO',
+    dropOrder: 11,
+    keepOrder: 4,
+  },
+  // Both of these DATE rows have no `options` array at all - DateQuestion.vue
+  // renders by iterating question.options, so with none this would show as
+  // an empty/broken question. It's the same title/description/helpText as
+  // the sibling UPLOAD row that already does the real job (points: 100 vs
+  // 25), so this isn't a second deliberate ask - it's a broken leftover.
+  {
+    sectionKey: 'landlord_ast',
+    taskKey: 'ast_upload',
+    title: 'Signed tenancy agreement (PDF)',
+    description: "The signed tenancy agreement (assured periodic tenancy since the Renters' Rights Act 2025).",
+    type: 'DATE',
+    dropOrder: 2,
+    keepOrder: 1,
+  },
+  {
+    sectionKey: 'landlord_how_to_rent',
+    taskKey: 'how_to_rent_upload',
+    title: "Renters' Rights Act Information Sheet served (PDF)",
+    description: 'The signed/served copy given to the tenant — keep proof of service.',
+    type: 'DATE',
+    dropOrder: 2,
+    keepOrder: 1,
+  },
+];
+
+// Stray leftover top-level `title` on MULTIPART rows whose real label lives
+// in parts[0].title instead (found in the same audit: two
+// fixturesAndFittings/outdoor_area rows - a Greenhouse and a Rotary Line
+// item - were both mistitled "Bedroom 3" at the top level, clearly a
+// copy-paste leftover from a different task's seeding). Every sibling row
+// in this task has a blank top-level title, which is what the frontend
+// expects for a MULTIPART question (it reads the label from parts[0]
+// instead) - this just removes the stray metadata, it doesn't change what
+// renders on screen. Matched by content (sectionKey/taskKey/order/title +
+// the part's own title, to make sure this is really the mistitled row and
+// not a genuine "Bedroom 3" row elsewhere), not by row id.
+export const MISTITLED_QUESTION_RULES: Array<{
+  sectionKey: string;
+  taskKey: string;
+  order: number;
+  wrongTitle: string;
+  firstPartTitle: string;
+}> = [
+  {
+    sectionKey: 'fixturesAndFittings',
+    taskKey: 'outdoor_area',
+    order: 7,
+    wrongTitle: 'Bedroom 3',
+    firstPartTitle: 'Greenhouse',
+  },
+  {
+    sectionKey: 'fixturesAndFittings',
+    taskKey: 'outdoor_area',
+    order: 12,
+    wrongTitle: 'Bedroom 3',
+    firstPartTitle: 'Rotary Line',
+  },
+];

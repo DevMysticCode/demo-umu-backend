@@ -2,7 +2,11 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { purgeUserFiles } from '../common/purge-user-files';
 import { HELP_TEXT_RULES } from './help-text-rules';
-import { DUPLICATE_QUESTION_RULES } from './duplicate-question-rules';
+import {
+  DUPLICATE_QUESTION_RULES,
+  EXACT_DUPLICATE_RULES,
+  MISTITLED_QUESTION_RULES,
+} from './duplicate-question-rules';
 
 @Injectable()
 export class AdminService {
@@ -307,6 +311,75 @@ export class AdminService {
       if (!dryRun) {
         await this.prisma.passportQuestion.deleteMany({ where: { questionTemplateId: drop.id } });
         await this.prisma.questionTemplate.delete({ where: { id: drop.id } });
+      }
+    }
+
+    return { actions };
+  }
+
+  // Companion to fixDuplicateQuestions for the narrower "same content,
+  // different order, both readiness-tracked" duplicate shape (see
+  // EXACT_DUPLICATE_RULES) - removes the `dropOrder` row, keeping `keepOrder`.
+  async fixExactDuplicateQuestions(
+    dryRun: boolean,
+  ): Promise<{ actions: string[] }> {
+    const actions: string[] = [];
+
+    for (const rule of EXACT_DUPLICATE_RULES) {
+      const drop = await this.prisma.questionTemplate.findFirst({
+        where: {
+          sectionKey: rule.sectionKey,
+          taskKey: rule.taskKey,
+          order: rule.dropOrder,
+          title: rule.title,
+          description: rule.description,
+          type: rule.type as any,
+        },
+      });
+      const label = `${rule.sectionKey}/${rule.taskKey}::${rule.dropOrder}`;
+      if (!drop) {
+        actions.push(`${label}: duplicate already absent - nothing to do`);
+        continue;
+      }
+      const answered = await this.prisma.passportQuestion.count({
+        where: { questionTemplateId: drop.id, answer: { isNot: null } },
+      });
+      if (answered > 0) {
+        actions.push(
+          `${label}: SKIPPED - ${answered} passport(s) already answered the duplicate; needs manual review before removal`,
+        );
+        continue;
+      }
+      actions.push(`${label}: delete duplicate (keeping order ${rule.keepOrder})`);
+      if (!dryRun) {
+        await this.prisma.passportQuestion.deleteMany({ where: { questionTemplateId: drop.id } });
+        await this.prisma.questionTemplate.delete({ where: { id: drop.id } });
+      }
+    }
+
+    return { actions };
+  }
+
+  // Blanks the stray top-level `title` on MULTIPART rows whose real label
+  // lives in parts[0].title (see MISTITLED_QUESTION_RULES) - cosmetic
+  // metadata cleanup, doesn't change what renders on screen.
+  async fixMistitledQuestions(dryRun: boolean): Promise<{ actions: string[] }> {
+    const actions: string[] = [];
+
+    for (const rule of MISTITLED_QUESTION_RULES) {
+      const q = await this.prisma.questionTemplate.findFirst({
+        where: { sectionKey: rule.sectionKey, taskKey: rule.taskKey, order: rule.order, title: rule.wrongTitle },
+      });
+      const label = `${rule.sectionKey}/${rule.taskKey}::${rule.order}`;
+      const parts = Array.isArray(q?.parts) ? (q!.parts as any[]) : null;
+      const firstPartTitle = parts?.[0]?.title;
+      if (!q || firstPartTitle !== rule.firstPartTitle) {
+        actions.push(`${label}: already fixed or content changed - nothing to do`);
+        continue;
+      }
+      actions.push(`${label}: clear stray title "${rule.wrongTitle}" (real content is "${rule.firstPartTitle}")`);
+      if (!dryRun) {
+        await this.prisma.questionTemplate.update({ where: { id: q.id }, data: { title: '' } });
       }
     }
 
