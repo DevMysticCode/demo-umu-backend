@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { purgeUserFiles } from '../common/purge-user-files';
 import { HELP_TEXT_RULES } from './help-text-rules';
@@ -8,6 +9,7 @@ import {
   MISTITLED_QUESTION_RULES,
 } from './duplicate-question-rules';
 import { ATTACHED_UPLOAD_RULES } from './attached-upload-rules';
+import { INLINE_ATTACHED_UPLOAD_RULES } from './inline-attached-upload-rules';
 import {
   CURTAIN_ROOM_RULES,
   CURTAIN_OTHER_ROOMS_FINAL_ORDER,
@@ -606,6 +608,127 @@ export class AdminService {
 
       actions.push(
         `${label}: inserted UPLOAD follow-up "${rule.uploadTitle}" (order ${rule.triggerOrder + 1}), retrofitted onto ${retrofitted} existing passport(s)`,
+      );
+    }
+
+    return { actions };
+  }
+
+  // See inline-attached-upload-rules.ts — supersedes fixAttachedWithoutUpload
+  // above with the inline-MULTIPART shape instead of a separate sibling
+  // question, carrying forward any already-saved plain-string answer and
+  // removing the now-redundant sibling this replaces.
+  async convertAttachedToInlineUpload(dryRun: boolean): Promise<{ actions: string[] }> {
+    const actions: string[] = [];
+
+    for (const rule of INLINE_ATTACHED_UPLOAD_RULES) {
+      const label = `${rule.sectionKey}/${rule.taskKey}::"${rule.triggerTitle.slice(0, 40)}..."`;
+
+      const trigger = await this.prisma.questionTemplate.findFirst({
+        where: { sectionKey: rule.sectionKey, taskKey: rule.taskKey, title: rule.triggerTitle },
+      });
+      if (!trigger) {
+        actions.push(`${label}: trigger not found or content changed - skipped`);
+        continue;
+      }
+      if (trigger.type === 'MULTIPART') {
+        actions.push(`${label}: already converted - nothing to do`);
+        continue;
+      }
+
+      const siblings = await this.prisma.questionTemplate.findMany({
+        where: { sectionKey: rule.sectionKey, taskKey: rule.taskKey },
+      });
+      const followup = siblings.find((s) => {
+        const d = s.dependsOn as { order?: number } | null;
+        return s.type === 'UPLOAD' && d?.order === trigger.order;
+      });
+
+      if (dryRun) {
+        actions.push(
+          `${label}: would convert to inline MULTIPART (conditional upload part)${followup ? `, removing separate follow-up (order ${followup.order})` : ''}`,
+        );
+        continue;
+      }
+
+      const originalOptions = trigger.options as any[];
+      const originalHelpText = trigger.helpText;
+      const originalTitle = trigger.title;
+
+      const newParts = [
+        {
+          type: 'radio',
+          order: 1,
+          title: originalTitle,
+          options: originalOptions,
+          partKey: rule.partKey,
+          helpText: originalHelpText,
+        },
+        {
+          type: 'upload',
+          order: 2,
+          title: rule.uploadTitle,
+          description: rule.uploadDescription,
+          partKey: 'upload',
+          conditionalOn: rule.partKey,
+          showOnValues: ['attached'],
+        },
+      ];
+
+      await this.prisma.questionTemplate.update({
+        where: { id: trigger.id },
+        data: {
+          type: 'MULTIPART',
+          title: '',
+          options: Prisma.JsonNull,
+          helpText: null,
+          parts: newParts,
+          readiness: [
+            { order: 1, milestone: 60, blockerTrigger: null, blocksPublication: 'no' },
+            { order: 2, milestone: 80, blockerTrigger: null, blocksPublication: 'no' },
+          ],
+        },
+      });
+
+      // Carry forward any already-saved plain-string RADIO answer into the
+      // new { [partKey]: value } object shape the MULTIPART expects.
+      const existingAnswers = await this.prisma.passportQuestion.findMany({
+        where: { questionTemplateId: trigger.id },
+        include: { answer: true },
+      });
+      let migrated = 0;
+      for (const pq of existingAnswers) {
+        if (!pq.answer) continue;
+        const raw = pq.answer.answerJson ?? pq.answer.answerText;
+        if (raw == null) continue;
+        if (typeof raw === 'object' && !Array.isArray(raw) && raw[rule.partKey] !== undefined) continue;
+        await this.prisma.questionAnswer.update({
+          where: { passportQuestionId: pq.id },
+          data: { answerJson: { [rule.partKey]: raw }, answerText: null },
+        });
+        migrated++;
+      }
+
+      // Remove the now-redundant separate follow-up this replaces - only
+      // once confirmed it has no real answers of its own (a user may have
+      // already uploaded a file to it before this conversion ran).
+      let removedFollowup = false;
+      let followupNote = '';
+      if (followup) {
+        const answeredFollowup = await this.prisma.passportQuestion.count({
+          where: { questionTemplateId: followup.id, answer: { isNot: null } },
+        });
+        if (answeredFollowup === 0) {
+          await this.prisma.passportQuestion.deleteMany({ where: { questionTemplateId: followup.id } });
+          await this.prisma.questionTemplate.delete({ where: { id: followup.id } });
+          removedFollowup = true;
+        } else {
+          followupNote = ` - WARNING: separate follow-up (order ${followup.order}) has ${answeredFollowup} real answer(s), left in place for manual review`;
+        }
+      }
+
+      actions.push(
+        `${label}: converted to inline MULTIPART, migrated ${migrated} existing answer(s)${removedFollowup ? ', removed separate follow-up' : followupNote}`,
       );
     }
 

@@ -412,6 +412,32 @@ export class AdminController {
     return { dryRun: isDryRun, ...result };
   }
 
+  /** One-off (2026-12-10, client UX feedback): supersedes
+   * fix-attached-without-upload above with an inline shape - converts each
+   * trigger RADIO into a MULTIPART with a conditional upload part (shown
+   * the instant "attached" is picked, no navigating away first), matching
+   * vacant_possession::3's existing correctly-built pattern. Carries
+   * forward any already-saved answer and removes the separate sibling
+   * question it replaces. Idempotent, content-matched.
+   * ?dryRun=true (default) reports what would change; ?dryRun=false applies. */
+  @Post('maintenance/convert-attached-to-inline-upload')
+  @ApiOperation({ summary: 'Convert "Attached" RADIO questions to an inline conditional-upload MULTIPART (admin, one-off)', description: 'Converts each trigger RADIO into a MULTIPART with the original choice as part 1 and a conditional upload part 2 (shown only when answered "attached"), carrying forward any existing answer and removing the separate sibling question fix-attached-without-upload added. Idempotent - safe to re-run. Defaults to a dry run.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async convertAttachedToInlineUpload(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/convert-attached-to-inline-upload');
+    const isDryRun = dryRun !== 'false';
+    const result = await this.adminService.convertAttachedToInlineUpload(isDryRun);
+    return { dryRun: isDryRun, ...result };
+  }
+
   /** One-off (2026-12-10): fixturesAndFittings/curtains_and_curtain_rails
    * asks each room's Included/Excluded/None gate twice (standalone RADIO +
    * embedded again inside its own price/photo follow-up MULTIPART, whose
