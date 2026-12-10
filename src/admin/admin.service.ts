@@ -93,6 +93,55 @@ export class AdminService {
     return { dryRun: false, email, passportCount: passportIds.length, passportIds };
   }
 
+  private async resolveUserOrThrow(email: string) {
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      throw new NotFoundException(`No account found for ${email}`);
+    }
+    return user;
+  }
+
+  async listUserOwnershipVerifications(email: string, propertyId?: string) {
+    const user = await this.resolveUserOrThrow(email);
+    return this.prisma.ownershipVerification.findMany({
+      where: { userId: user.id, ...(propertyId ? { propertyId } : {}) },
+      select: {
+        id: true,
+        propertyId: true,
+        status: true,
+        passportId: true,
+        verifiedAt: true,
+      },
+    });
+  }
+
+  // OwnershipVerification has no FK cascade from Passport, so deleting a
+  // user's passports (above) leaves a VERIFIED row behind, which keeps
+  // getPassportStatus() reporting the property as claimed for that
+  // user/property pair even with no passport left.
+  async deleteUserOwnershipVerifications(
+    email: string,
+    propertyId: string | undefined,
+    dryRun: boolean,
+  ) {
+    const user = await this.resolveUserOrThrow(email);
+    const where = { userId: user.id, ...(propertyId ? { propertyId } : {}) };
+    const rows = await this.prisma.ownershipVerification.findMany({
+      where,
+      select: { id: true, propertyId: true },
+    });
+
+    if (dryRun) {
+      return { dryRun: true, email, count: rows.length, rows };
+    }
+
+    await this.prisma.ownershipVerification.deleteMany({ where });
+    this.logger.log(
+      `deleteUserOwnershipVerifications: deleted ${rows.length} row(s) for ${email}`,
+    );
+    return { dryRun: false, email, count: rows.length, rows };
+  }
+
   // One-off (2026-12-09): fixes QuestionTemplate date-picker options whose
   // label promises a year-only picker ("Select year", "...in what year...")
   // but whose dateFormat is actually 'fullDate' or 'monthYear' - the same

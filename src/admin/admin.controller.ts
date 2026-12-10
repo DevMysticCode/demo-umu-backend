@@ -115,6 +115,53 @@ export class AdminController {
     return this.adminService.deleteUserPassportsByEmail(email, dryRun !== 'false');
   }
 
+  /** Read-only: list an account's OwnershipVerification rows, optionally
+   * narrowed to one property — these are independent of Passport (no
+   * cascade), so deleting a user's passports above does NOT remove them,
+   * and a VERIFIED row keeps the property showing as claimed. */
+  @Get('users/:email/ownership-verifications')
+  @ApiOperation({ summary: "List an account's ownership-verification rows (admin)", description: 'Read-only. OwnershipVerification rows are independent of Passport (no FK cascade), so a VERIFIED row can outlive a deleted passport and keep a property showing as claimed for that user/property pair.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiParam({ name: 'email', description: 'Account email' })
+  @ApiQuery({ name: 'propertyId', required: false, description: 'Narrow to one property' })
+  @ApiResponse({ status: 200, description: 'Matching OwnershipVerification rows.', schema: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, propertyId: { type: 'string' }, status: { type: 'string' }, passportId: { type: 'string', nullable: true }, verifiedAt: { type: 'string', nullable: true } } } } })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @ApiResponse({ status: 404, description: 'No account with this email.' })
+  @HttpCode(HttpStatus.OK)
+  async listUserOwnershipVerifications(
+    @Headers('x-admin-secret') secret: string,
+    @Param('email') email: string,
+    @Query('propertyId') propertyId: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'GET /admin/users/:email/ownership-verifications');
+    return this.adminService.listUserOwnershipVerifications(email, propertyId);
+  }
+
+  /** Delete an account's OwnershipVerification rows, optionally narrowed to
+   * one property — undoes the claimed/verified state left behind after
+   * deleting a user's passports (query: ?dryRun=true default) */
+  @Delete('users/:email/ownership-verifications')
+  @ApiOperation({ summary: "Delete an account's ownership-verification rows (admin)", description: 'Permanently deletes OwnershipVerification rows for this account (optionally narrowed to one property). ?dryRun=true (default) only reports what would be deleted.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiParam({ name: 'email', description: 'Account email' })
+  @ApiQuery({ name: 'propertyId', required: false, description: 'Narrow to one property' })
+  @ApiQuery({ name: 'dryRun', required: false, description: 'Defaults to true (report only). Pass false to actually delete.' })
+  @ApiResponse({ status: 200, description: 'Rows deleted (or that would be deleted, in dry-run).' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @ApiResponse({ status: 404, description: 'No account with this email.' })
+  @HttpCode(HttpStatus.OK)
+  async deleteUserOwnershipVerifications(
+    @Headers('x-admin-secret') secret: string,
+    @Param('email') email: string,
+    @Query('propertyId') propertyId: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'DELETE /admin/users/:email/ownership-verifications');
+    return this.adminService.deleteUserOwnershipVerifications(email, propertyId, dryRun !== 'false');
+  }
+
   /** One-off (2026-12-09): fix QuestionTemplate date-picker options whose
    * label promises "year" but whose dateFormat is fullDate/monthYear.
    * ?dryRun=true (default) just reports what would change; ?dryRun=false
