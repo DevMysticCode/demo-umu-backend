@@ -503,15 +503,20 @@ export class AdminService {
         where: { sectionKey: rule.sectionKey, taskKey: rule.taskKey },
       });
 
-      const trigger = siblings.find((s) => s.order === rule.triggerOrder && s.title === rule.triggerTitle);
+      // Matched by title only, not order: an earlier rule in this same loop
+      // (processed in rule-array order, not sorted) may already have
+      // inserted a follow-up after a lower order in this task, shifting
+      // this trigger's order up - its title is the stable identifier.
+      const trigger = siblings.find((s) => s.title === rule.triggerTitle);
       if (!trigger) {
         actions.push(`${label}: trigger question not found or content changed - skipped`);
         continue;
       }
+      const triggerOrder = trigger.order;
 
       const already = siblings.find((s) => {
         const d = s.dependsOn as { order?: number; showOnValues?: string[] } | null;
-        return s.type === 'UPLOAD' && d?.order === rule.triggerOrder;
+        return s.type === 'UPLOAD' && d?.order === triggerOrder;
       });
       if (already) {
         actions.push(`${label}: upload follow-up already exists - nothing to do`);
@@ -525,7 +530,7 @@ export class AdminService {
 
       // Make room right after the trigger — shift everything after it up by
       // one, highest order first so no two rows are momentarily equal.
-      const toShift = siblings.filter((s) => s.order > rule.triggerOrder).sort((a, b) => b.order - a.order);
+      const toShift = siblings.filter((s) => s.order > triggerOrder).sort((a, b) => b.order - a.order);
       for (const row of toShift) {
         await this.prisma.questionTemplate.update({ where: { id: row.id }, data: { order: row.order + 1 } });
       }
@@ -537,9 +542,9 @@ export class AdminService {
           title: rule.uploadTitle,
           description: rule.uploadDescription,
           type: 'UPLOAD',
-          order: rule.triggerOrder + 1,
+          order: triggerOrder + 1,
           points: 0,
-          dependsOn: { order: rule.triggerOrder, showOnValues: ['attached'] },
+          dependsOn: { order: triggerOrder, showOnValues: ['attached'] },
           readiness: [{ order: 1, milestone: 60, blockerTrigger: null, blocksPublication: 'no' }],
         },
       });
