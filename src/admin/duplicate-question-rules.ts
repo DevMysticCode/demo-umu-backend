@@ -270,4 +270,16 @@ export const MISTITLED_QUESTION_RULES: Array<{
     wrongTitle: 'Bedroom 3',
     firstPartTitle: 'Rotary Line',
   },
+  // Same leftover pattern, found on curtains_and_curtain_rails's Bedroom 3
+  // follow-up after fix-curtains-room-structure stripped its embedded gate
+  // part (see curtain-room-rules.ts) — every sibling follow-up in that task
+  // has a blank top-level title, this one alone kept "Bedroom 3" from
+  // before the gate part was removed.
+  {
+    sectionKey: 'fixturesAndFittings',
+    taskKey: 'curtains_and_curtain_rails',
+    order: 14,
+    wrongTitle: 'Bedroom 3',
+    firstPartTitle: 'Enter your asking price for this item',
+  },
 ];
