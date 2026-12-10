@@ -94,6 +94,27 @@ export class AdminController {
     return this.adminService.deleteUsersByEmail(emails);
   }
 
+  /** Delete every passport owned by one account, without deleting the
+   * account itself (query: ?dryRun=true default) */
+  @Delete('users/:email/passports')
+  @ApiOperation({ summary: 'Delete all passports owned by one account (admin)', description: 'Permanently deletes every Passport owned by the given email, cascading to its sections/tasks/questions/answers - the account itself is kept. ?dryRun=true (default) only reports what would be deleted.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiParam({ name: 'email', description: 'Email of the account whose owned passports should be deleted' })
+  @ApiQuery({ name: 'dryRun', required: false, description: 'Defaults to true (report only). Pass false to actually delete.' })
+  @ApiResponse({ status: 200, description: 'Passports deleted (or that would be deleted, in dry-run).', schema: { type: 'object', properties: { dryRun: { type: 'boolean' }, email: { type: 'string' }, passportCount: { type: 'number' }, passportIds: { type: 'array', items: { type: 'string' } } } } })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @ApiResponse({ status: 404, description: 'No account with this email.' })
+  @HttpCode(HttpStatus.OK)
+  async deleteUserPassports(
+    @Headers('x-admin-secret') secret: string,
+    @Param('email') email: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'DELETE /admin/users/:email/passports');
+    return this.adminService.deleteUserPassportsByEmail(email, dryRun !== 'false');
+  }
+
   /** One-off (2026-12-09): fix QuestionTemplate date-picker options whose
    * label promises "year" but whose dateFormat is fullDate/monthYear.
    * ?dryRun=true (default) just reports what would change; ?dryRun=false

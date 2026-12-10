@@ -64,6 +64,35 @@ export class AdminService {
     return { deleted, notFound };
   }
 
+  // Deletes every Passport owned by one account without touching the
+  // account itself - distinct from deleteUsersByEmail above, which removes
+  // the whole account. Matches by ownerId, not passport id, so it's safe
+  // to call against any environment.
+  async deleteUserPassportsByEmail(email: string, dryRun: boolean) {
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user) {
+      throw new NotFoundException(`No account found for ${email}`);
+    }
+
+    const passports = await this.prisma.passport.findMany({
+      where: { ownerId: user.id },
+      select: { id: true },
+    });
+    const passportIds = passports.map((p) => p.id);
+
+    if (dryRun) {
+      return { dryRun: true, email, passportCount: passportIds.length, passportIds };
+    }
+
+    for (const id of passportIds) {
+      await this.prisma.passport.delete({ where: { id } });
+    }
+    this.logger.log(
+      `deleteUserPassportsByEmail: deleted ${passportIds.length} passport(s) owned by ${email}`,
+    );
+    return { dryRun: false, email, passportCount: passportIds.length, passportIds };
+  }
+
   // One-off (2026-12-09): fixes QuestionTemplate date-picker options whose
   // label promises a year-only picker ("Select year", "...in what year...")
   // but whose dateFormat is actually 'fullDate' or 'monthYear' - the same
