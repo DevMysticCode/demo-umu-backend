@@ -33,7 +33,7 @@ export class QuestionController {
       'Upserts the answer (text, structured JSON, or a URL treated as a file reference), marks the question completed, and awards any points attached to the question template. Enforces collaborator write-level permission: a view-only collaborator is rejected, and (unless their scope allows editing others\' entries) so is editing an answer someone else originally added.',
   })
   @ApiParam({ name: 'questionId', description: 'The PassportQuestion id being answered' })
-  @ApiResponse({ status: 201, description: 'Answer saved.', schema: { type: 'object', properties: { success: { type: 'boolean' }, pointsAwarded: { type: 'number' } } } })
+  @ApiResponse({ status: 201, description: 'Answer saved.', schema: { type: 'object', properties: { success: { type: 'boolean' }, pointsAwarded: { type: 'number' }, updatedSiblings: { type: 'array', description: 'Sibling PassportQuestion rows in the same task that were auto-skipped/un-skipped as a result of this answer (via QuestionTemplate.dependsOn), so the caller can patch its local question list without refetching.', items: { type: 'object', properties: { id: { type: 'string' }, skipped: { type: 'boolean' }, status: { type: 'string' } } } } } } })
   @ApiResponse({ status: 403, description: 'No access to this question, or a collaborator permission level that does not allow this edit.' })
   @ApiResponse({ status: 404, description: 'Question not found.' })
   @Post(':questionId/answer')

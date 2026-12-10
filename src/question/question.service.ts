@@ -328,17 +328,21 @@ export class QuestionService {
     // Cross-question skip (client report, 2026-12-08): auto-complete or
     // revive sibling questions in this task whose QuestionTemplate.dependsOn
     // points at this one — e.g. "no heating system" skips the later
-    // type/install-date/service-history questions. Must be awaited, not
-    // fire-and-forget: the frontend re-fetches this task's question list
-    // immediately after this call returns (to advance to the next question),
-    // and a fire-and-forget write here raced that fetch, so the skip
-    // sometimes hadn't landed yet and the already-answered-away question
-    // still showed up (client report, 2026-12-10 - same race pattern as the
-    // pathways fix above, which this one was never given). A failure here
-    // still shouldn't fail the answer save that already succeeded, so it's
-    // wrapped rather than left to propagate.
+    // type/install-date/service-history questions. Must be awaited so its
+    // return value (which siblings changed) is ready before this method
+    // returns — the frontend never re-fetches the task's question list on
+    // its own after a save, it only patches the single answered question
+    // into its already-loaded, in-memory list (usePassportRuntime.ts's
+    // saveAnswer/applyQuestionVisibility), so any sibling skip/un-skip has
+    // to be handed back in this response or the frontend never learns about
+    // it and still shows a question the backend already marked not
+    // applicable (client report, 2026-12-10 - the backend-side half of this
+    // was fixed by awaiting this call, but that alone wasn't enough). A
+    // failure here still shouldn't fail the answer save that already
+    // succeeded, so it's wrapped rather than left to propagate.
+    let updatedSiblings: Array<{ id: string; skipped: boolean; status: string }> = [];
     try {
-      await this.evaluateDependentQuestions(
+      updatedSiblings = await this.evaluateDependentQuestions(
         question.passportSectionTaskId,
         question.questionTemplate.order,
         answerJson ?? answerText,
@@ -383,7 +387,7 @@ export class QuestionService {
       }
     }
 
-    return { success: true, pointsAwarded };
+    return { success: true, pointsAwarded, updatedSiblings };
   }
 
   // Re-evaluates every sibling question in the same task whose
@@ -414,8 +418,13 @@ export class QuestionService {
     passportSectionTaskId: string,
     triggerOrder: number,
     triggerAnswer: any,
-  ) {
+  ): Promise<Array<{ id: string; skipped: boolean; status: string }>> {
     const triggerValues = this.normalizeAnswerValues(triggerAnswer);
+    const updatedSiblings: Array<{
+      id: string;
+      skipped: boolean;
+      status: string;
+    }> = [];
 
     const siblings = await this.prisma.passportQuestion.findMany({
       where: { passportSectionTaskId },
@@ -442,13 +451,25 @@ export class QuestionService {
           where: { id: sibling.id },
           data: { status: 'COMPLETED', skipped: true },
         });
+        updatedSiblings.push({
+          id: sibling.id,
+          skipped: true,
+          status: 'COMPLETED',
+        });
       } else if (satisfied && sibling.skipped) {
         await this.prisma.passportQuestion.update({
           where: { id: sibling.id },
           data: { status: 'PENDING', skipped: false },
         });
+        updatedSiblings.push({
+          id: sibling.id,
+          skipped: false,
+          status: 'PENDING',
+        });
       }
     }
+
+    return updatedSiblings;
   }
 
   async uploadQuestionFile(questionId: string, userId: string, file: any) {
