@@ -115,6 +115,26 @@ export class AdminController {
     return this.adminService.deleteUserPassportsByEmail(email, dryRun !== 'false');
   }
 
+  /** Read-only: list every Passport tied to a property - owner, type,
+   * status, and who collaborates/has buyer access on it - so a "why does
+   * this still show up" report can be traced to the exact row and
+   * relationship before deciding what to delete. */
+  @Get('properties/:propertyId/passports')
+  @ApiOperation({ summary: 'List passports on a property, with owner/collaborator/buyer-access detail (admin)', description: 'Read-only. Shows every Passport for this property plus who owns it, who collaborates on it, and who holds buyer access - for tracing why a property still appears for an account after a passport/ownership cleanup.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiParam({ name: 'propertyId', description: 'Property id' })
+  @ApiResponse({ status: 200, description: 'Passports on this property with related-account detail.' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async listPropertyPassports(
+    @Headers('x-admin-secret') secret: string,
+    @Param('propertyId') propertyId: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'GET /admin/properties/:propertyId/passports');
+    return this.adminService.listPropertyPassports(propertyId);
+  }
+
   /** Read-only: list an account's OwnershipVerification rows, optionally
    * narrowed to one property — these are independent of Passport (no
    * cascade), so deleting a user's passports above does NOT remove them,

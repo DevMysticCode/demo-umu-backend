@@ -93,6 +93,26 @@ export class AdminService {
     return { dryRun: false, email, passportCount: passportIds.length, passportIds };
   }
 
+  async listPropertyPassports(propertyId: string) {
+    const passports = await this.prisma.passport.findMany({
+      where: { propertyId },
+      select: {
+        id: true,
+        status: true,
+        type: true,
+        createdAt: true,
+        owner: { select: { id: true, email: true } },
+        collaborators: {
+          select: { id: true, user: { select: { id: true, email: true } } },
+        },
+        buyerAccesses: {
+          select: { id: true, user: { select: { id: true, email: true } } },
+        },
+      },
+    });
+    return passports;
+  }
+
   private async resolveUserOrThrow(email: string) {
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) {
