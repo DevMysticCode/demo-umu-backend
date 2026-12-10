@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { purgeUserFiles } from '../common/purge-user-files';
+import { HELP_TEXT_RULES } from './help-text-rules';
 
 @Injectable()
 export class AdminService {
@@ -112,6 +113,155 @@ export class AdminService {
       }
     }
     return changes
+  }
+
+  // One-off (2026-12-10): applies a hand-authored library of "What is this"
+  // helpText explanations to every QuestionTemplate (top-level and part)
+  // that's missing one. Matches by content (sectionKey/taskKey/scope/title/
+  // type), not row id, so it's safe on any environment. A top-level entry is
+  // skipped if any sibling part already has helpText, since the frontend
+  // (MultipartQuestion.vue's hasPartHelp) suppresses the task-level help box
+  // in that case - writing it would be dead content. dryRun just reports.
+  async applyHelpTextRules(
+    dryRun: boolean,
+  ): Promise<{ matched: number; unmatched: Array<{ sectionKey: string; taskKey: string; scope: string; title: string }> }> {
+    const matchRule = (rule: (typeof HELP_TEXT_RULES)[number], entry: Record<string, string>) => {
+      const m = rule.match;
+      for (const key of ['sectionKey', 'taskKey', 'scope', 'title', 'type']) {
+        if (m[key] !== undefined && m[key] !== (entry[key] ?? '')) return false;
+      }
+      return true;
+    };
+
+    const qs = await this.prisma.questionTemplate.findMany();
+    let matched = 0;
+    const unmatched: Array<{ sectionKey: string; taskKey: string; scope: string; title: string }> = [];
+
+    for (const q of qs) {
+      const parts = Array.isArray(q.parts) ? (q.parts as any[]) : null;
+      const hasPartHelp = !!parts?.some((p) => (p.helpText || '').trim());
+
+      if (!(q.helpText || '').trim() && !hasPartHelp) {
+        const entry = { sectionKey: q.sectionKey, taskKey: q.taskKey, scope: 'top-level', title: q.title || '', type: q.type };
+        const rule = HELP_TEXT_RULES.find((r) => matchRule(r, entry));
+        if (rule) {
+          matched++;
+          if (!dryRun) await this.prisma.questionTemplate.update({ where: { id: q.id }, data: { helpText: rule.helpText } });
+        } else {
+          unmatched.push(entry);
+        }
+      }
+
+      if (parts) {
+        let newParts: any[] | null = null;
+        for (let i = 0; i < parts.length; i++) {
+          const p = parts[i];
+          if ((p.helpText || '').trim()) continue;
+          const entry = { sectionKey: q.sectionKey, taskKey: q.taskKey, scope: `part:${p.partKey}`, title: p.title || '', type: p.type };
+          const rule = HELP_TEXT_RULES.find((r) => matchRule(r, entry));
+          if (rule) {
+            matched++;
+            if (!dryRun) {
+              if (!newParts) newParts = [...parts];
+              newParts[i] = { ...newParts[i], helpText: rule.helpText };
+            }
+          } else {
+            unmatched.push(entry);
+          }
+        }
+        if (!dryRun && newParts) {
+          await this.prisma.questionTemplate.update({ where: { id: q.id }, data: { parts: newParts } });
+        }
+      }
+    }
+    return { matched, unmatched };
+  }
+
+  // One-off (2026-12-10): Searches & Surveys restructure - Flood Search's
+  // content is already covered by Environmental Search's own description, so
+  // it's retired; "Mining / Local Risk Search" is renamed to the more
+  // specific "Coal Mining Search" (the actual UK conveyancing term); and a
+  // Chancel Search is added, since it wasn't covered at all. Idempotent -
+  // each step only acts if its precondition still holds, so safe to re-run.
+  async fixSearchesAndSurveys(dryRun: boolean): Promise<{ actions: string[] }> {
+    const actions: string[] = [];
+
+    const flood = await this.prisma.questionTemplate.findFirst({ where: { sectionKey: 'searches', taskKey: 'flood_search' } });
+    if (flood) {
+      const unanswered = await this.prisma.passportQuestion.count({
+        where: { questionTemplateId: flood.id, answer: { is: null } },
+      });
+      const answered = await this.prisma.passportQuestion.count({
+        where: { questionTemplateId: flood.id, answer: { isNot: null } },
+      });
+      if (answered > 0) {
+        actions.push(
+          `SKIPPED delete of flood_search - ${answered} passport(s) have already answered it; needs manual review before removal`,
+        );
+      } else {
+        actions.push(`delete flood_search template (and ${unanswered} empty placeholder row(s))`);
+        if (!dryRun) {
+          await this.prisma.passportQuestion.deleteMany({ where: { questionTemplateId: flood.id } });
+          await this.prisma.questionTemplate.delete({ where: { id: flood.id } });
+        }
+      }
+    } else {
+      actions.push('flood_search already absent - nothing to delete');
+    }
+
+    const mining = await this.prisma.questionTemplate.findFirst({ where: { sectionKey: 'searches', taskKey: 'mining_risk_search' } });
+    if (mining) {
+      actions.push('rename mining_risk_search -> coal_mining_search');
+      if (!dryRun) {
+        await this.prisma.questionTemplate.update({
+          where: { id: mining.id },
+          data: {
+            taskKey: 'coal_mining_search',
+            title: 'Please upload your Coal Mining Search.',
+            description:
+              'Confirms whether the property is in a coal mining development area and flags any past or future mining-related ground risk.',
+            helpText:
+              'A Coal Mining Search checks whether the property sits in a coalfield area affected by past or future coal mining activity - things like shaft collapse, subsidence, or unrecorded mine workings. It is usually ordered through the Coal Authority and is standard practice in known coalfield regions of the UK (e.g. parts of Wales, the Midlands, Yorkshire, North East England).',
+          },
+        });
+      }
+    } else {
+      const alreadyRenamed = await this.prisma.questionTemplate.findFirst({ where: { sectionKey: 'searches', taskKey: 'coal_mining_search' } });
+      actions.push(alreadyRenamed ? 'mining_risk_search already renamed to coal_mining_search' : 'mining_risk_search not found (unexpected)');
+    }
+
+    const chancel = await this.prisma.questionTemplate.findFirst({ where: { sectionKey: 'searches', taskKey: 'chancel_search' } });
+    if (!chancel) {
+      actions.push('create chancel_search');
+      if (!dryRun) {
+        await this.prisma.questionTemplate.create({
+          data: {
+            sectionKey: 'searches',
+            taskKey: 'chancel_search',
+            order: 1,
+            type: 'UPLOAD',
+            title: 'Please upload your Chancel Search.',
+            description: 'Confirms whether the property is affected by chancel repair liability.',
+            helpText:
+              "A Chancel Search checks whether the property falls within a parish where the owner could be liable to contribute to the upkeep of the local church's chancel (the area around the altar) - a historic, little-known liability that can run to tens of thousands of pounds if it applies. Most properties are unaffected, but lenders increasingly expect this check, and chancel repair liability indemnity insurance is cheap and commonly used where a risk is flagged.",
+            helpContent: {
+              disclaimer:
+                'This content is for general educational purposes only - not legal advice. Always consult a qualified solicitor for guidance specific to your situation.',
+              buyerGuidance:
+                "A Chancel Search checks whether the property falls within the boundary of a parish where, under a centuries-old rule, the owner could be called on to contribute to the cost of repairing the local Church of England church's chancel (the area around the altar). It's a desktop search, costs roughly £20-£30, and comes back within days. Most properties come back clear. Where a risk is flagged, lenders will usually require either confirmation the liability has been formally released, or a one-off chancel repair liability indemnity insurance policy (cheap, typically under £100, and paid once rather than annually) before completion.",
+              sellerGuidance:
+                "This is the buyer's Chancel Repair Liability search, a desktop check against historic parish boundary records. You don't need to order this yourself. If you already hold a copy of a search or an indemnity policy from your own purchase, upload it here - it can speed things up and may avoid the buyer needing a fresh search or policy.",
+            },
+            readiness: [{ order: 1, milestone: 80, blockerTrigger: null, blocksPublication: 'no' }],
+            points: 75,
+          },
+        });
+      }
+    } else {
+      actions.push('chancel_search already exists');
+    }
+
+    return { actions };
   }
 
   // Read-only: every FounderNumber row, for reviewing before a one-off

@@ -117,6 +117,51 @@ export class AdminController {
     return { dryRun: isDryRun, matchCount: changes.length, changes };
   }
 
+  /** One-off (2026-12-10): apply the hand-authored "What is this" helpText
+   * library to every QuestionTemplate (top-level/part) missing one.
+   * ?dryRun=true (default) reports what would change; ?dryRun=false applies.
+   * Matches by content, not row id - safe on any environment, no-op once
+   * applied. */
+  @Post('maintenance/apply-help-text')
+  @ApiOperation({ summary: 'Apply "What is this" help text library (admin, one-off)', description: 'Fills in missing QuestionTemplate helpText (top-level and parts) from a hand-authored content library, matched by section/task/scope/title/type. Defaults to a dry run.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'How many rows matched, and any that had no matching rule.' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async applyHelpTextRules(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/apply-help-text');
+    const isDryRun = dryRun !== 'false';
+    const result = await this.adminService.applyHelpTextRules(isDryRun);
+    return { dryRun: isDryRun, ...result };
+  }
+
+  /** One-off (2026-12-10): Searches & Surveys restructure - retire Flood
+   * Search (covered by Environmental Search), rename Mining/Local Risk
+   * Search to Coal Mining Search, add Chancel Search. Idempotent.
+   * ?dryRun=true (default) reports what would change; ?dryRun=false applies. */
+  @Post('maintenance/fix-searches-and-surveys')
+  @ApiOperation({ summary: 'Fix Searches & Surveys task list (admin, one-off)', description: 'Retires the redundant Flood Search task, renames Mining/Local Risk Search to Coal Mining Search, and adds a Chancel Search task. Idempotent - safe to re-run. Defaults to a dry run.' })
+  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
+  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
+  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
+  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
+  @HttpCode(HttpStatus.OK)
+  async fixSearchesAndSurveys(
+    @Headers('x-admin-secret') secret: string,
+    @Query('dryRun') dryRun: string,
+    @Ip() ip: string,
+  ) {
+    this.guard(secret, ip, 'POST /admin/maintenance/fix-searches-and-surveys');
+    const isDryRun = dryRun !== 'false';
+    const result = await this.adminService.fixSearchesAndSurveys(isDryRun);
+    return { dryRun: isDryRun, ...result };
+  }
+
   /** Read-only: every FounderNumber row, for reviewing before a one-off
    * sequence reset. */
   @Get('founder-numbers')
