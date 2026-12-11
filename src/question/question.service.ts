@@ -17,8 +17,9 @@ import { PathwayService } from '../passport/pathway.service';
 import { PassportEventType } from '../passport/passport-event-types';
 import { RewardsService } from '../rewards/rewards.service';
 import { DocumentsService } from '../documents/documents.service';
-import { publicUrlFor, storedFilename, isRemoteMode } from '../common/storage';
+import { publicUrlFor, storedFilename, isRemoteMode, uploadsPathFrom, PUBLIC_BUCKETS } from '../common/storage';
 import { resolveFrontendBaseUrl } from '../common/frontend-url';
+import { FilesService } from '../files/files.service';
 
 @Injectable()
 export class QuestionService {
@@ -43,7 +44,25 @@ export class QuestionService {
     private pathways: PathwayService,
     private rewardsService: RewardsService,
     private documentsService: DocumentsService,
+    private files: FilesService,
   ) {}
+
+  // Same signing this app always needs on a private-bucket (passport-docs)
+  // fileUrl before handing it to a client - see task.service.ts's
+  // identically-named helper for the fuller history. uploadQuestionFile and
+  // uploadPartFile returned the bare, unsigned url straight from storage,
+  // so tapping "View" immediately after upload 404'd even though the exact
+  // same file opened fine once the page reloaded and fetched it through
+  // getTaskQuestions (client report, 2026-12-11).
+  private resolveFileUrl(url: string | null | undefined, viewerUserId: string): string | null | undefined {
+    if (!url) return url;
+    const uploadsPath = uploadsPathFrom(url);
+    if (!uploadsPath) return url;
+    const bucket = uploadsPath.match(/^\/uploads\/([^/]+)\//)?.[1];
+    if (!bucket || PUBLIC_BUCKETS.has(bucket)) return url;
+    const relPath = uploadsPath.replace(/^\/uploads\//, '');
+    return `${BASE_URL}${this.files.buildSignedUrl(relPath, viewerUserId)}`;
+  }
 
   // `kind` lets one question host more than one independently-tracked
   // document list — Deposit Protection needs this: the protection
@@ -551,7 +570,7 @@ export class QuestionService {
       correlationId: questionId,
     });
 
-    return { url: fileUrl, name: file.originalname, mimeType: file.mimetype, size: file.size };
+    return { url: this.resolveFileUrl(fileUrl, userId), name: file.originalname, mimeType: file.mimetype, size: file.size };
   }
 
   // For a file uploaded as ONE PART of a MULTIPART question — e.g. the
@@ -584,7 +603,7 @@ export class QuestionService {
     const relative = publicUrlFor('passport-docs', storedFilename(file));
     const fileUrl = isRemoteMode ? relative : `${BASE_URL}${relative}`;
 
-    return { url: fileUrl, name: file.originalname, mimeType: file.mimetype, size: file.size };
+    return { url: this.resolveFileUrl(fileUrl, userId), name: file.originalname, mimeType: file.mimetype, size: file.size };
   }
 
   // ── Tenancy Agreement e-signature (client feedback: "Send to tenant

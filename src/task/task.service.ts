@@ -11,6 +11,7 @@ import { sectionBonusActionKey } from '../rewards/section-bonuses';
 import { StampEvaluatorService } from '../rewards/stamp-evaluator';
 import { FilesService } from '../files/files.service';
 import { uploadsPathFrom, PUBLIC_BUCKETS } from '../common/storage';
+import { rewriteAnswerFileUrls } from '../common/answer-files';
 
 const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3002';
 
@@ -153,7 +154,22 @@ export class TaskService {
       points: question.questionTemplate.points,
       answer: question.answer
         ? question.answer.answerText ||
-          question.answer.answerJson ||
+          // A MULTIPART answer's uploaded files live nested inside
+          // answerJson (e.g. an "Attached" upload part's
+          // { upload: [{ url, name }], <partKey>: 'attached' }), not the
+          // single-file fileUrl column resolved below - those raw urls
+          // point at a private bucket (passport-docs) and 404 unsigned,
+          // same bug this.resolveFileUrl already exists to prevent for
+          // fileUrl. Walks the same way the Vault's Home Records list
+          // already does (extractAnswerFileEntries) so a file that opens
+          // fine there now also opens from the question itself (client
+          // report, 2026-12-11: "unable to view files ... in property
+          // records").
+          (question.answer.answerJson
+            ? rewriteAnswerFileUrls(question.answer.answerJson, (url) =>
+                this.resolveFileUrl(url, userId),
+              )
+            : null) ||
           this.resolveFileUrl(question.answer.fileUrl, userId)
         : null,
       completed: question.status === 'COMPLETED',

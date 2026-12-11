@@ -18,6 +18,7 @@ import { PUBLIC_BUCKETS, uploadsPathFrom } from '../common/storage';
 import { assertKycVerified } from '../common/kyc';
 import { resolveFrontendBaseUrl } from '../common/frontend-url';
 import { escapeForEmail } from '../common/escape-html';
+import { rewriteAnswerFileUrls } from '../common/answer-files';
 import {
   Passport,
   PassportSection,
@@ -354,10 +355,12 @@ export class PassportService {
           const answer = q.answer;
           if (!answer) continue;
           if (answer.fileUrl) answer.fileUrl = resolve(answer.fileUrl);
-          const aj = answer.answerJson;
-          if (aj && typeof aj === 'object') {
-            if (aj.fileUrl) aj.fileUrl = resolve(aj.fileUrl);
-            if (aj.url) aj.url = resolve(aj.url);
+          // Recurses into every nested file entry (e.g. a MULTIPART upload
+          // part's { upload: [{ url }], <partKey>: 'attached' }), not just
+          // a top-level answerJson.fileUrl/url - see rewriteAnswerFileUrls'
+          // own comment for the bug this used to leave unfixed.
+          if (answer.answerJson && typeof answer.answerJson === 'object') {
+            answer.answerJson = rewriteAnswerFileUrls(answer.answerJson, resolve);
           }
         }
       }

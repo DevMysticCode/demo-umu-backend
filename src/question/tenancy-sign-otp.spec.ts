@@ -40,6 +40,7 @@ function makeService() {
   const pathwaysStub: any = {};
   const rewardsStub: any = {};
   const documentsStub: any = {};
+  const filesStub: any = {};
   const svc = new QuestionService(
     prismaStub,
     passportServiceStub,
@@ -48,6 +49,7 @@ function makeService() {
     pathwaysStub,
     rewardsStub,
     documentsStub,
+    filesStub,
   );
   return { svc, prismaStub, passportServiceStub };
 }

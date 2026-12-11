@@ -36,6 +36,7 @@ function makeService() {
     uploadDocument: jest.fn(),
     deleteDocument: jest.fn(),
   };
+  const filesStub: any = { buildSignedUrl: jest.fn((path: string) => `/files/${path}?sig=stub`) };
   const svc = new QuestionService(
     prismaStub,
     passportServiceStub,
@@ -44,6 +45,7 @@ function makeService() {
     pathwaysStub,
     rewardsStub,
     documentsStub,
+    filesStub,
   );
   return { svc, prismaStub, passportServiceStub, documentsStub };
 }
