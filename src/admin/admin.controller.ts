@@ -295,24 +295,6 @@ export class AdminController {
     return this.adminService.listQuestionTemplates(sectionKey, taskKey);
   }
 
-  /** Read-only: every template-layer table in one bundle (sections,
-   * questions, answer guidance, resolution pathways, source mapping) - no
-   * customer/passport-instance data. For handing the live question bank to
-   * a third party (e.g. an external QA process) without DB access. */
-  @Get('question-bank/export')
-  @ApiOperation({ summary: 'Export the full question bank (admin, read-only)', description: 'Returns every SectionTemplate, QuestionTemplate, QuestionAnswerGuidance, ResolutionPathway and QuestionSourceMapping row in one bundle. Contains no customer/passport-instance data - safe to share externally.' })
-  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
-  @ApiResponse({ status: 200, description: 'The full question bank.' })
-  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
-  @HttpCode(HttpStatus.OK)
-  async exportQuestionBank(
-    @Headers('x-admin-secret') secret: string,
-    @Ip() ip: string,
-  ) {
-    this.guard(secret, ip, 'GET /admin/question-bank/export');
-    return this.adminService.exportQuestionBank();
-  }
-
   /** One-off (2026-12-10): make the "No central heating" checkbox option
    * exclusive of every other option in the same question (can't have both
    * "Mains gas" and "No central heating" selected at once). Idempotent.
