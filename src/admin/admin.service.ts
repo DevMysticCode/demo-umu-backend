@@ -883,6 +883,39 @@ export class AdminService {
     });
   }
 
+  // Single bundled read-only export of every template-layer table (client
+  // request, 2026-12-13: "a JSON export of the current deployed question
+  // templates, including answer options, dependencies, guidance, document
+  // requirements, actions and reminders - no customer information"). Every
+  // table here is shared master content, never a specific user's data -
+  // sections/questions/guidance/pathways/source-mapping are all keyed by
+  // template id, not passportId or userId, so this is safe to hand to a
+  // third party unlike anything under PassportQuestion/QuestionAnswer.
+  async exportQuestionBank() {
+    const [sections, questions, guidance, pathways, sourceMappings] =
+      await Promise.all([
+        this.prisma.sectionTemplate.findMany({ orderBy: { order: 'asc' } }),
+        this.prisma.questionTemplate.findMany({
+          orderBy: [{ sectionKey: 'asc' }, { taskKey: 'asc' }, { order: 'asc' }],
+        }),
+        this.prisma.questionAnswerGuidance.findMany({
+          orderBy: [{ sourceParagraph: 'asc' }],
+        }),
+        this.prisma.resolutionPathway.findMany({ orderBy: { id: 'asc' } }),
+        this.prisma.questionSourceMapping.findMany({
+          orderBy: { sourceParagraph: 'asc' },
+        }),
+      ]);
+    return {
+      exportedAt: new Date().toISOString(),
+      sections,
+      questions,
+      guidance,
+      pathways,
+      sourceMappings,
+    };
+  }
+
   // One-off (2026-12-10, client report): the "How is the property heated?"
   // checkbox let "No central heating" be ticked alongside "Mains gas" etc at
   // the same time - contradictory data, and the UI had no way to express
