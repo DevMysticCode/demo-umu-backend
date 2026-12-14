@@ -14,6 +14,12 @@ import {
   CURTAIN_ROOM_RULES,
   CURTAIN_OTHER_ROOMS_FINAL_ORDER,
 } from './curtain-room-rules';
+import {
+  SECTION_HELP_CONTENT,
+  TASK_HELP_CONTENT,
+  QUESTION_HELP_CONTENT,
+  toSlug,
+} from '../../prisma/passport-help-content';
 
 @Injectable()
 export class AdminService {
@@ -389,6 +395,59 @@ export class AdminService {
       }
     } else {
       actions.push('chancel_search already exists');
+    }
+
+    return { actions };
+  }
+
+  // One-off (2026-12-14): refresh the Leasehold section's helpContent from
+  // the current SECTION_HELP_CONTENT/TASK_HELP_CONTENT/QUESTION_HELP_CONTENT
+  // constants. The content that got seeded originally had a broken,
+  // unfilled sellerGuidance template at the section level, a repeated
+  // generic boilerplate paragraph bloating every leasehold task's
+  // sellerGuidance, and buyerGuidance text that was misaligned - each
+  // task's buyerGuidance actually described a *different* leasehold task's
+  // topic. All fixed in prisma/passport-help-content.ts; this pushes the
+  // corrected text onto the live SectionTemplate/QuestionTemplate rows
+  // without touching any PassportQuestion/QuestionAnswer instance data.
+  async fixLeaseholdHelpContent(dryRun: boolean): Promise<{ actions: string[] }> {
+    const actions: string[] = [];
+
+    const section = await this.prisma.sectionTemplate.findUnique({ where: { key: 'leasehold' } });
+    const sectionHelp = SECTION_HELP_CONTENT['leasehold'];
+    if (section && sectionHelp) {
+      const newHelpContent = {
+        sellerGuidance: sectionHelp.sellerGuidance,
+        buyerGuidance: sectionHelp.buyerGuidance,
+        disclaimer: sectionHelp.disclaimer || null,
+      };
+      if (JSON.stringify(section.helpContent) !== JSON.stringify(newHelpContent)) {
+        actions.push(`SectionTemplate 'leasehold': helpContent updated`);
+        if (!dryRun) {
+          await this.prisma.sectionTemplate.update({ where: { key: 'leasehold' }, data: { helpContent: newHelpContent } });
+        }
+      } else {
+        actions.push(`SectionTemplate 'leasehold': already up to date`);
+      }
+    }
+
+    const questions = await this.prisma.questionTemplate.findMany({ where: { sectionKey: 'leasehold' } });
+    for (const q of questions) {
+      const titleSlug = q.title ? toSlug(q.title) : '';
+      const questionKey = titleSlug ? `${q.sectionKey}.${q.taskKey}.${titleSlug}` : '';
+      const questionHelp = questionKey ? QUESTION_HELP_CONTENT[questionKey] : undefined;
+      const taskKey = `${q.sectionKey}.${q.taskKey}`;
+      const taskHelp = TASK_HELP_CONTENT[taskKey];
+      const helpData = questionHelp ?? taskHelp ?? null;
+      const newHelpContent: Prisma.InputJsonValue | typeof Prisma.JsonNull = helpData
+        ? { sellerGuidance: helpData.sellerGuidance, buyerGuidance: helpData.buyerGuidance, disclaimer: helpData.disclaimer || null }
+        : Prisma.JsonNull;
+      if (JSON.stringify(q.helpContent) !== JSON.stringify(helpData ? newHelpContent : null)) {
+        actions.push(`QuestionTemplate ${q.id} (${q.taskKey} / "${q.title}"): helpContent updated`);
+        if (!dryRun) {
+          await this.prisma.questionTemplate.update({ where: { id: q.id }, data: { helpContent: newHelpContent } });
+        }
+      }
     }
 
     return { actions };
