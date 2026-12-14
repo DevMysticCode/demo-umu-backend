@@ -6005,7 +6005,23 @@ export class PropertyService {
     userId: string,
     body: { tenure?: string; propertyType?: string },
   ) {
-    await this.assertPropertyManager(propertyId, userId);
+    // Reachable from the claim flow's "Is this your property?" confirm
+    // screen, before any Passport row exists for this property - at that
+    // point nobody "manages" it yet, so assertPropertyManager (which
+    // requires an existing owner/collaborator passport) 403'd every call
+    // from that screen, silently (the frontend swallows the error), leaving
+    // tenure permanently null and the Leasehold section never seeded even
+    // when the claimant had picked "Leasehold" on this very screen. Only
+    // enforce the manager check once a passport already exists for the
+    // property; an unclaimed property has no manager to restrict this to.
+    const existingPassport = await this.prisma.passport.findFirst({
+      where: { propertyId },
+      select: { id: true },
+    });
+    if (existingPassport) {
+      await this.assertPropertyManager(propertyId, userId);
+    }
+
     const property = await this.prisma.property.findUnique({
       where: { id: propertyId },
     });
