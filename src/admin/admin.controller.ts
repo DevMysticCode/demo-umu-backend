@@ -269,24 +269,6 @@ export class AdminController {
     return { dryRun: isDryRun, ...result };
   }
 
-  @Post('maintenance/fix-leasehold-help-content')
-  @ApiOperation({ summary: 'Refresh Leasehold section/task helpContent (admin, one-off)', description: 'Re-applies SECTION_HELP_CONTENT/TASK_HELP_CONTENT/QUESTION_HELP_CONTENT for the leasehold section onto the live SectionTemplate/QuestionTemplate rows - fixes a broken sellerGuidance placeholder, duplicated boilerplate, and misaligned buyerGuidance text. Idempotent - safe to re-run. Defaults to a dry run.' })
-  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
-  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
-  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
-  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
-  @HttpCode(HttpStatus.OK)
-  async fixLeaseholdHelpContent(
-    @Headers('x-admin-secret') secret: string,
-    @Query('dryRun') dryRun: string,
-    @Ip() ip: string,
-  ) {
-    this.guard(secret, ip, 'POST /admin/maintenance/fix-leasehold-help-content');
-    const isDryRun = dryRun !== 'false';
-    const result = await this.adminService.fixLeaseholdHelpContent(isDryRun);
-    return { dryRun: isDryRun, ...result };
-  }
-
   /** Read-only: raw QuestionTemplate rows for a section/task, for reviewing
    * content before writing a one-off fix (the live DB often diverges from
    * prisma/seed.ts after iterative admin-endpoint edits, so this is read
