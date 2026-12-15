@@ -48,6 +48,38 @@ export class QuestionController {
     return this.questionService.answerQuestion(questionId, userId, dto);
   }
 
+  @ApiOperation({
+    summary: 'Preview a tenure correction',
+    description: 'Read-only: shows whether correcting the locked Ownership Profile tenure answer to this value would add or remove the Leasehold section, before the seller confirms.',
+  })
+  @ApiParam({ name: 'questionId', description: 'The locked tenure PassportQuestion id' })
+  @Post(':questionId/tenure-correction/preview')
+  @ApiBearerAuth('access-token')
+  @UseGuards(JwtAuthGuard)
+  async previewTenureCorrection(
+    @Param('questionId') questionId: string,
+    @Body() body: { value: string },
+    @Request() req: any,
+  ) {
+    return this.questionService.previewTenureCorrection(questionId, req.user.id, body.value);
+  }
+
+  @ApiOperation({
+    summary: 'Confirm a tenure correction',
+    description: 'Updates Property.tenure, re-locks the answer with the corrected value, adds/hides the Leasehold section as needed (data is never deleted, only hidden), and re-evaluates the Ownership Profile follow-up questions.',
+  })
+  @ApiParam({ name: 'questionId', description: 'The locked tenure PassportQuestion id' })
+  @Post(':questionId/tenure-correction/confirm')
+  @ApiBearerAuth('access-token')
+  @UseGuards(JwtAuthGuard)
+  async confirmTenureCorrection(
+    @Param('questionId') questionId: string,
+    @Body() body: { value: string },
+    @Request() req: any,
+  ) {
+    return this.questionService.confirmTenureCorrection(questionId, req.user.id, body.value);
+  }
+
   // Combined guidance + pathway-journey lookup, meant to be called right
   // after POST :questionId/answer with the same answer value, so the
   // question screen can show both the inline explanation and any guided

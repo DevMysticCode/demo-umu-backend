@@ -918,4 +918,51 @@ export class AdminService {
     }
     return { action: 'marked "No central heating" exclusive' };
   }
+
+  /**
+   * One-off: wires dependsOn onto the 4 Ownership Profile
+   * (give_your_home_a_story) tenure-specific follow-ups - shared-ownership
+   * %, lease details, lease service charge, commonhold statement - which
+   * were being shown to every seller regardless of their tenure answer.
+   * Matches the already-seeded values in prisma/seed.ts's QUESTION_TEMPLATES
+   * exactly (identified by sectionKey/taskKey/order, since QuestionTemplate
+   * rows are shared/global, not per-passport). Remove this method + its
+   * controller route once applied to the live DB.
+   */
+  async fixOwnershipProfileTenureDependsOn(dryRun: boolean): Promise<{ actions: string[] }> {
+    const actions: string[] = [];
+    const targets: Array<{ order: number; dependsOn: { order: number; showOnValues: string[] } }> = [
+      { order: 5, dependsOn: { order: 4, showOnValues: ['shared_ownership'] } },
+      { order: 6, dependsOn: { order: 4, showOnValues: ['Leasehold', 'share_of_freehold'] } },
+      { order: 7, dependsOn: { order: 4, showOnValues: ['Leasehold', 'share_of_freehold'] } },
+      { order: 8, dependsOn: { order: 4, showOnValues: ['Commonhold'] } },
+    ];
+
+    for (const target of targets) {
+      const q = await this.prisma.questionTemplate.findFirst({
+        where: { sectionKey: 'ownershipProfile', taskKey: 'give_your_home_a_story', order: target.order },
+      });
+      if (!q) {
+        actions.push(`order ${target.order}: not found - nothing to do`);
+        continue;
+      }
+      const current = q.dependsOn as { order?: number; showOnValues?: string[] } | null;
+      const alreadySet =
+        current?.order === target.dependsOn.order &&
+        JSON.stringify([...(current?.showOnValues ?? [])].sort()) ===
+          JSON.stringify([...target.dependsOn.showOnValues].sort());
+      if (alreadySet) {
+        actions.push(`order ${target.order}: dependsOn already correct - no-op`);
+        continue;
+      }
+      actions.push(`order ${target.order}: set dependsOn to ${JSON.stringify(target.dependsOn)}`);
+      if (!dryRun) {
+        await this.prisma.questionTemplate.update({
+          where: { id: q.id },
+          data: { dependsOn: target.dependsOn },
+        });
+      }
+    }
+    return { actions };
+  }
 }

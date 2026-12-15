@@ -5,6 +5,7 @@
   BadRequestException,
 } from '@nestjs/common';
 import { randomBytes, randomInt } from 'crypto';
+import { Prisma } from '@prisma/client';
 import { Resend } from 'resend';
 
 const BASE_URL = process.env.BASE_URL ?? 'http://localhost:3002';
@@ -229,8 +230,20 @@ export class QuestionService {
     // this is the only place the prior value is ever visible again.
     const previousAnswer = await this.prisma.questionAnswer.findUnique({
       where: { passportQuestionId: questionId },
-      select: { answerText: true, answerJson: true, fileUrl: true, lastEditedByUserId: true },
+      select: { answerText: true, answerJson: true, fileUrl: true, lastEditedByUserId: true, locked: true },
     });
+
+    // Locked prefills (currently just the Ownership Profile tenure
+    // question) can't be overwritten through the generic save path - a
+    // correction here has to go through tenure-correction/preview+confirm
+    // below, since it can add/remove the whole Leasehold section and the
+    // seller needs to see that before it happens, not have it silently
+    // slip in through a normal answer save.
+    if (previousAnswer?.locked) {
+      throw new BadRequestException(
+        'This answer is locked - use POST /questions/:questionId/tenure-correction/preview and /confirm to change it.',
+      );
+    }
 
     // Collaborator permission levels (Add Collaborator feature, client
     // handoff, 2 Oct 2026) - the owner always passes; see
@@ -489,6 +502,124 @@ export class QuestionService {
     }
 
     return updatedSiblings;
+  }
+
+  /**
+   * Shared validation for both tenure-correction steps below: confirms
+   * this question really is the Ownership Profile tenure CHIPS question
+   * (sectionKey/taskKey/order 4, same addressing used to seed its prefill
+   * in passport.service.ts) and that the new value is one of the 6 real
+   * options, and returns what the caller needs.
+   */
+  private async loadTenureCorrectionContext(questionId: string, userId: string, value: string) {
+    const question = await this.prisma.passportQuestion.findUnique({
+      where: { id: questionId },
+      include: {
+        questionTemplate: { select: { sectionKey: true, taskKey: true, order: true } },
+        passportSectionTask: {
+          select: { passportSection: { select: { passportId: true } } },
+        },
+      },
+    });
+    if (!question) throw new NotFoundException('Question not found');
+
+    const t = question.questionTemplate;
+    if (t.sectionKey !== 'ownershipProfile' || t.taskKey !== 'give_your_home_a_story' || t.order !== 4) {
+      throw new BadRequestException('This is not the tenure question.');
+    }
+
+    const passportId = question.passportSectionTask.passportSection.passportId;
+    const hasAccess = await this.passportService.checkUserAccess(passportId, userId);
+    if (!hasAccess) {
+      throw new ForbiddenException('You do not have access to this question');
+    }
+
+    const chipsValue = PassportService.TENURE_TO_CHIPS_VALUE[value];
+    if (!chipsValue) {
+      throw new BadRequestException(
+        `tenure must be one of: ${Object.keys(PassportService.TENURE_TO_CHIPS_VALUE).join(', ')}`,
+      );
+    }
+
+    const passport = await this.prisma.passport.findUnique({
+      where: { id: passportId },
+      select: { propertyId: true },
+    });
+
+    return { question, passportId, propertyId: passport?.propertyId ?? null, chipsValue };
+  }
+
+  /** Read-only: shows what correcting tenure would do before it happens. */
+  async previewTenureCorrection(questionId: string, userId: string, value: string) {
+    const { passportId } = await this.loadTenureCorrectionContext(questionId, userId, value);
+    return this.passportService.previewTenureChange(passportId, value);
+  }
+
+  /** Applies the correction: updates Property.tenure, re-locks the answer
+   * with the new value, adds/hides the Leasehold section as needed, and
+   * re-evaluates the 4 Ownership Profile follow-ups via the same
+   * dependsOn engine every other skip/revive already goes through. */
+  async confirmTenureCorrection(questionId: string, userId: string, value: string) {
+    const { question, passportId, propertyId, chipsValue } =
+      await this.loadTenureCorrectionContext(questionId, userId, value);
+
+    if (propertyId) {
+      await this.prisma.property.update({
+        where: { id: propertyId },
+        data: { tenure: value, tenureSource: 'OWNER_CORRECTED', tenureResolvedAt: new Date() },
+      });
+    }
+
+    await this.prisma.questionAnswer.upsert({
+      where: { passportQuestionId: questionId },
+      update: {
+        answerText: chipsValue,
+        answerJson: Prisma.JsonNull,
+        lastEditedByUserId: userId,
+        prefillSource: 'OWNER_CORRECTED',
+        prefillSourceDate: new Date(),
+        locked: true,
+      },
+      create: {
+        passportQuestionId: questionId,
+        answerText: chipsValue,
+        lastEditedByUserId: userId,
+        prefillSource: 'OWNER_CORRECTED',
+        prefillSourceDate: new Date(),
+        locked: true,
+      },
+    });
+
+    const sectionResult = await this.passportService.applyTenureSectionReconciliation(
+      passportId,
+      value,
+    );
+
+    let updatedSiblings: Array<{ id: string; skipped: boolean; status: string }> = [];
+    try {
+      updatedSiblings = await this.evaluateDependentQuestions(
+        question.passportSectionTaskId,
+        question.questionTemplate.order,
+        chipsValue,
+      );
+    } catch (err) {
+      console.error('[DependsOn] evaluation failed:', err?.message ?? err);
+    }
+
+    await this.events.logEvent({
+      passportId,
+      eventType: PassportEventType.QUESTION_ANSWER_CHANGED,
+      actorType: 'OWNER',
+      actorId: userId,
+      entityType: 'QUESTION_ANSWER',
+      entityId: questionId,
+      sourceType: 'OWNER_INPUT',
+      visibilityClass: 'COLLABORATOR',
+      afterRef: { answerText: chipsValue, tenureCorrection: true, ...sectionResult },
+      correlationId: questionId,
+    });
+
+    return { success: true, ...sectionResult, updatedSiblings };
   }
 
   async uploadQuestionFile(questionId: string, userId: string, file: any) {

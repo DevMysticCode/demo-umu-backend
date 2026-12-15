@@ -780,6 +780,11 @@ const QUESTION_TEMPLATES: QSeed[] = [
     ],
     points: 100,
     order: 5,
+    // Only shown for Shared Ownership - see the "What is the type of the
+    // ownership?" CHIPS question at order 4 in this same task (client
+    // report, 2026-12-15: freehold sellers were being asked this
+    // regardless of tenure).
+    dependsOn: { order: 4, showOnValues: ['shared_ownership'] },
   },
 
   // Question 5
@@ -905,6 +910,9 @@ const QUESTION_TEMPLATES: QSeed[] = [
     ],
     points: 200,
     order: 6,
+    // Lease expiry/length/ground rent - only applies to leasehold-type
+    // tenures (client report, 2026-12-15: shown to freehold sellers too).
+    dependsOn: { order: 4, showOnValues: ['Leasehold', 'share_of_freehold'] },
   },
 
   // Question 6
@@ -955,6 +963,8 @@ const QUESTION_TEMPLATES: QSeed[] = [
     ],
     points: 200,
     order: 7,
+    // Lease service charge - same tenure gating as order 6 above.
+    dependsOn: { order: 4, showOnValues: ['Leasehold', 'share_of_freehold'] },
   },
 
   // Question 7
@@ -1061,6 +1071,8 @@ const QUESTION_TEMPLATES: QSeed[] = [
     ],
     points: 200,
     order: 8,
+    // Commonhold statement/unit assessment - only applies to Commonhold.
+    dependsOn: { order: 4, showOnValues: ['Commonhold'] },
   },
 
   // {

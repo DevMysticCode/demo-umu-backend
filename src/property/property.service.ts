@@ -6027,17 +6027,33 @@ export class PropertyService {
     });
     if (!property) throw new NotFoundException('Property not found');
 
-    const data: { tenure?: string; propertyType?: string } = {};
+    const data: {
+      tenure?: string;
+      propertyType?: string;
+      tenureSource?: string;
+      tenureResolvedAt?: Date;
+    } = {};
 
     const tenure = body.tenure?.trim();
     if (tenure && !property.tenure) {
-      const ALLOWED_TENURES = ['Freehold', 'Leasehold', 'Commonhold'];
+      // Matches the Ownership Profile CHIPS question's 6 options (labels,
+      // not its snake_case `value`s - those are unrelated and unchanged).
+      const ALLOWED_TENURES = [
+        'Freehold',
+        'Share of Freehold',
+        'Leasehold',
+        'Commonhold',
+        'Shared Ownership',
+        'Flying Freehold',
+      ];
       if (!ALLOWED_TENURES.includes(tenure)) {
         throw new BadRequestException(
           `tenure must be one of: ${ALLOWED_TENURES.join(', ')}`,
         );
       }
       data.tenure = tenure;
+      data.tenureSource = 'SELF_DECLARE';
+      data.tenureResolvedAt = new Date();
     }
 
     const propertyType = body.propertyType?.trim();

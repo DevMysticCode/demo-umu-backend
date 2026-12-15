@@ -19,6 +19,7 @@ import { assertKycVerified } from '../common/kyc';
 import { resolveFrontendBaseUrl } from '../common/frontend-url';
 import { escapeForEmail } from '../common/escape-html';
 import { rewriteAnswerFileUrls } from '../common/answer-files';
+import { resolveTenureFromPricePaid } from '../common/land-registry-tenure';
 import {
   Passport,
   PassportSection,
@@ -213,13 +214,22 @@ export class PassportService {
         property: {
           select: { epcRating: true, epcScore: true, lodgementDate: true, epcLmkKey: true },
         },
+        // Both filtered to skipped: false — a section/question hidden by
+        // tenure-dependent gating (dependsOn, or the Leasehold-section
+        // add/remove reconciliation) should be fully invisible everywhere,
+        // not just on the seller's own editing screen where this used to
+        // be filtered client-side only (usePassportRuntime.ts) - that left
+        // any other reader of this same tree, including a buyer's view,
+        // unfiltered. Nothing is deleted underneath; this is read-time only.
         sections: {
+          where: { skipped: false },
           orderBy: { order: 'asc' },
           include: {
             tasks: {
               orderBy: { order: 'asc' },
               include: {
                 passportQuestions: {
+                  where: { skipped: false },
                   include: {
                     questionTemplate: {
                       select: { id: true, type: true, title: true, description: true },
@@ -737,7 +747,7 @@ export class PassportService {
       },
     });
 
-    await this.seedPassportContent(this.prisma as unknown as PrismaTransactionClient, passport.id, passportType, isHmo, isLeasehold);
+    await this.seedPassportContent(this.prisma as unknown as PrismaTransactionClient, passport.id, passportType, isHmo, isLeasehold, null);
 
     await this.events.logEvent({
       passportId: passport.id,
@@ -848,6 +858,9 @@ export class PassportService {
     assertKycVerified(user);
 
     let propertyTenure: string | null = null;
+    let tenureSourceForSeed: string | null = null;
+    let tenureResolvedAtForSeed: Date | null = null;
+    let pricePaidPropTypeForSeed: string | null = null;
     let ovId: string | null = null;
     let ovHasPassportId = true;
     if (passport.propertyId) {
@@ -866,9 +879,51 @@ export class PassportService {
 
       const prop = await this.prisma.property.findUnique({
         where: { id: passport.propertyId },
-        select: { tenure: true },
+        select: { tenure: true, addressLine1: true, postcode: true },
       });
       propertyTenure = prop?.tenure ?? null;
+
+      // Mandatory tenure gate: HM Land Registry's Owner/Occupier
+      // Verification API above only confirms who owns the property, never
+      // its tenure, and EPC's "tenure" field is occupancy status, not
+      // legal tenure - so this is the ONLY point where real tenure can
+      // still resolve automatically before falling back to self-declare.
+      // Must happen before the check below, not after, or every property
+      // with no Land Registry match would get silently treated as
+      // freehold forever instead of being asked.
+      if (!propertyTenure && prop) {
+        const resolved = await resolveTenureFromPricePaid(
+          prop.postcode,
+          prop.addressLine1,
+        );
+        if (resolved) {
+          propertyTenure = resolved.tenure;
+          tenureSourceForSeed = 'LAND_REGISTRY_PPD';
+          tenureResolvedAtForSeed = new Date();
+          pricePaidPropTypeForSeed = resolved.propType;
+          await this.prisma.property.update({
+            where: { id: passport.propertyId },
+            data: {
+              tenure: resolved.tenure,
+              tenureSource: tenureSourceForSeed,
+              tenureResolvedAt: tenureResolvedAtForSeed,
+            },
+          });
+        }
+      } else if (propertyTenure) {
+        const propWithSource = await this.prisma.property.findUnique({
+          where: { id: passport.propertyId },
+          select: { tenureSource: true, tenureResolvedAt: true },
+        });
+        tenureSourceForSeed = propWithSource?.tenureSource ?? null;
+        tenureResolvedAtForSeed = propWithSource?.tenureResolvedAt ?? null;
+      }
+
+      if (!propertyTenure) {
+        throw new BadRequestException(
+          'Tenure could not be resolved automatically - call POST /property/:id/self-declare with your tenure before issuing the passport.',
+        );
+      }
     }
     const isLeasehold = this.isLeaseholdTenure(propertyTenure);
 
@@ -919,7 +974,12 @@ export class PassportService {
         });
       }
 
-      await this.seedPassportContent(tx, passport.id, passport.type as string, passport.isHmo, isLeasehold);
+      await this.seedPassportContent(tx, passport.id, passport.type as string, passport.isHmo, isLeasehold, {
+        tenure: propertyTenure as string,
+        source: tenureSourceForSeed,
+        resolvedAt: tenureResolvedAtForSeed,
+        pricePaidPropType: pricePaidPropTypeForSeed,
+      });
       await tx.passport.update({
         where: { id: passport.id },
         data: { status: 'IN_PROGRESS' },
@@ -952,12 +1012,46 @@ export class PassportService {
    * passport that never gets paid for stays empty rather than wasting
    * ~80 question-template writes.
    */
+  /** Title-Case tenure value -> the Ownership Profile CHIPS question's own
+   * (inconsistently-cased, snake_case-ish) option values - see seed.ts's
+   * `give_your_home_a_story` task, order 4. Kept as an explicit map rather
+   * than a slugify() because the seed data's casing is itself inconsistent
+   * and already has live QuestionAnswer rows depending on it unchanged. */
+  static readonly TENURE_TO_CHIPS_VALUE: Record<string, string> = {
+    Freehold: 'freehold',
+    'Share of Freehold': 'share_of_freehold',
+    Leasehold: 'Leasehold',
+    Commonhold: 'Commonhold',
+    'Shared Ownership': 'shared_ownership',
+    'Flying Freehold': 'flying_freehold',
+  };
+
+  /** Title-Case property type (from OS Places' osClassToPropertyType or
+   * Land Registry Price Paid's propType mapping) -> the "Specify what type
+   * of property you are selling" CHIPS part's option values. Only the
+   * confident matches are mapped; anything else (Residential/Commercial/
+   * Other - too vague to guess a specific option) is left unprefilled. */
+  private static readonly PROPERTY_TYPE_TO_CHIPS_VALUE: Record<string, string> = {
+    Detached: 'detached',
+    'Semi-Detached': 'semi_detached',
+    Terraced: 'terraced',
+    Flat: 'flat',
+    'Flat/Maisonette': 'flat',
+    Bungalow: 'bungalow',
+  };
+
   private async seedPassportContent(
     tx: PrismaTransactionClient,
     passportId: string,
     passportType: string,
     isHmo: boolean,
     isLeasehold: boolean,
+    tenureInfo: {
+      tenure: string;
+      source: string | null;
+      resolvedAt: Date | null;
+      pricePaidPropType?: string | null;
+    } | null,
   ): Promise<void> {
     // Belt-and-braces filter: prefer the section/template `type` column, but
     // also gate by key prefix so a landlord passport can never accidentally
@@ -1014,9 +1108,46 @@ export class PassportService {
       order: number;
     }> = [];
     const questionRows: Array<{
+      id: string;
       passportSectionTaskId: string;
       questionTemplateId: string;
     }> = [];
+    const prefillRows: Array<{
+      passportQuestionId: string;
+      answerText: string | null;
+      answerJson: any;
+      prefillSource: string | null;
+      prefillSourceDate: Date | null;
+      locked: boolean;
+    }> = [];
+
+    // Already-known property data to prefill from, fetched once up front.
+    // Property type/council tax come from OS Places + EPC lookups done
+    // earlier in the claim flow; tenureInfo is passed in by the caller
+    // since activatePassport just resolved it moments ago.
+    let propertyTypeForSeed: { value: string; source: string } | null = null;
+    let councilTaxBandForSeed: string | null = null;
+    if (tenureInfo) {
+      const passportRow = await tx.passport.findUnique({
+        where: { id: passportId },
+        select: { propertyId: true },
+      });
+      if (passportRow?.propertyId) {
+        const property = await tx.property.findUnique({
+          where: { id: passportRow.propertyId },
+          select: { propertyType: true, councilTaxBand: true },
+        });
+        if (property?.propertyType) {
+          propertyTypeForSeed = { value: property.propertyType, source: 'OS_PLACES' };
+        } else if (tenureInfo.pricePaidPropType) {
+          propertyTypeForSeed = {
+            value: tenureInfo.pricePaidPropType,
+            source: 'LAND_REGISTRY_PPD',
+          };
+        }
+        councilTaxBandForSeed = property?.councilTaxBand ?? null;
+      }
+    }
 
     for (const sectionTemplate of sectionTemplates) {
       const sectionKey = sectionTemplate.key;
@@ -1072,10 +1203,76 @@ export class PassportService {
         });
 
         for (const groupedQ of questions) {
+          const questionId = randomUUID();
           questionRows.push({
+            id: questionId,
             passportSectionTaskId: taskId,
             questionTemplateId: groupedQ.template.id,
           });
+
+          // Prefill known-answer questions at seed time, sourced from data
+          // already fetched for this property (tenure, property type) -
+          // see the user-facing disclaimer the frontend renders from
+          // prefillSource/prefillSourceDate. Identified by the same
+          // (sectionKey, taskKey, order) addressing the help-content map
+          // uses, since QuestionTemplate rows are shared/global.
+          const t = groupedQ.template;
+          if (
+            tenureInfo &&
+            t.sectionKey === 'ownershipProfile' &&
+            t.taskKey === 'give_your_home_a_story' &&
+            t.order === 4
+          ) {
+            const chipsValue = PassportService.TENURE_TO_CHIPS_VALUE[tenureInfo.tenure];
+            if (chipsValue) {
+              prefillRows.push({
+                passportQuestionId: questionId,
+                answerText: chipsValue,
+                answerJson: null,
+                prefillSource: tenureInfo.source,
+                prefillSourceDate: tenureInfo.resolvedAt,
+                // Only the tenure question locks - Land Registry can only
+                // tell Freehold from "some leasehold", not the exact
+                // subtype, so this always ships with the correction UI,
+                // never as a silent, uncorrectable guess.
+                locked: true,
+              });
+            }
+          } else if (
+            tenureInfo &&
+            t.sectionKey === 'ownershipProfile' &&
+            t.taskKey === 'give_your_home_a_story' &&
+            t.order === 9 &&
+            propertyTypeForSeed
+          ) {
+            const chipsValue =
+              PassportService.PROPERTY_TYPE_TO_CHIPS_VALUE[propertyTypeForSeed.value];
+            if (chipsValue) {
+              prefillRows.push({
+                passportQuestionId: questionId,
+                answerText: null,
+                answerJson: { property_type: chipsValue },
+                prefillSource: propertyTypeForSeed.source,
+                prefillSourceDate: null,
+                locked: false,
+              });
+            }
+          } else if (
+            tenureInfo &&
+            t.sectionKey === 'ownershipProfile' &&
+            t.taskKey === 'give_your_home_a_story' &&
+            t.order === 2 &&
+            councilTaxBandForSeed
+          ) {
+            prefillRows.push({
+              passportQuestionId: questionId,
+              answerText: councilTaxBandForSeed,
+              answerJson: null,
+              prefillSource: 'EPC_REGISTER',
+              prefillSourceDate: null,
+              locked: false,
+            });
+          }
         }
       }
     }
@@ -1083,6 +1280,135 @@ export class PassportService {
     if (sectionRows.length) await tx.passportSection.createMany({ data: sectionRows });
     if (taskRows.length) await tx.passportSectionTask.createMany({ data: taskRows });
     if (questionRows.length) await tx.passportQuestion.createMany({ data: questionRows });
+    if (prefillRows.length) await tx.questionAnswer.createMany({ data: prefillRows });
+  }
+
+  /**
+   * Pure read, no writes — tells the caller what a tenure correction would
+   * do to the Leasehold section, so the frontend can show "this will add/
+   * remove the Leasehold section" before the seller confirms the change.
+   */
+  async previewTenureChange(
+    passportId: string,
+    newTenure: string,
+  ): Promise<{ willAddSection: boolean; willRemoveSection: boolean }> {
+    const willBeLeasehold = this.isLeaseholdTenure(newTenure);
+    const existingSection = await this.prisma.passportSection.findUnique({
+      where: { passportId_key: { passportId, key: 'leasehold' } },
+      select: { skipped: true },
+    });
+    const currentlyVisible = !!existingSection && !existingSection.skipped;
+
+    return {
+      willAddSection: willBeLeasehold && !currentlyVisible,
+      willRemoveSection: !willBeLeasehold && currentlyVisible,
+    };
+  }
+
+  /**
+   * Adds the Leasehold section on the fly (first time it's ever become
+   * applicable for this passport) or soft-hides/restores it (every time
+   * after) when a post-issuance tenure correction changes whether it
+   * applies. Never deletes a section or its answers — matches
+   * PassportQuestion.skipped's own "hidden, not destroyed" behaviour, so
+   * correcting tenure back and forth restores exactly what was there.
+   */
+  async applyTenureSectionReconciliation(
+    passportId: string,
+    newTenure: string,
+  ): Promise<{ sectionAdded: boolean; sectionRemoved: boolean }> {
+    const willBeLeasehold = this.isLeaseholdTenure(newTenure);
+    const existingSection = await this.prisma.passportSection.findUnique({
+      where: { passportId_key: { passportId, key: 'leasehold' } },
+    });
+
+    if (willBeLeasehold && !existingSection) {
+      const sectionTemplate = await this.prisma.sectionTemplate.findUnique({
+        where: { key: 'leasehold' },
+      });
+      if (!sectionTemplate) return { sectionAdded: false, sectionRemoved: false };
+
+      const templates = await this.prisma.questionTemplate.findMany({
+        where: { sectionKey: 'leasehold' },
+        orderBy: [{ taskKey: 'asc' }, { order: 'asc' }],
+      });
+      const groupedBySection = this.groupTemplatesBySection(templates);
+      const tasksForSection = groupedBySection.get('leasehold');
+
+      const otherSections = await this.prisma.passportSection.findMany({
+        where: { passportId },
+        select: { order: true },
+      });
+      const maxOrder = Math.max(0, ...otherSections.map((s) => s.order));
+
+      await this.prisma.$transaction(async (tx) => {
+        const sectionId = randomUUID();
+        await tx.passportSection.create({
+          data: {
+            id: sectionId,
+            passportId,
+            key: 'leasehold',
+            title: sectionTemplate.title,
+            subtitle: sectionTemplate.subtitle,
+            description: sectionTemplate.description,
+            imageKey: sectionTemplate.icon,
+            // Appended at the end rather than its template order, since
+            // every other section's order/status was already fixed at
+            // issuance — this is arriving mid-passport.
+            order: maxOrder + 1,
+            status: 'ACTIVE',
+          },
+        });
+
+        if (!tasksForSection) return;
+        const sortedTasks = [...tasksForSection.entries()].sort(
+          ([keyA], [keyB]) => {
+            const orderA = TASK_ORDERS['leasehold']?.[keyA] ?? 999;
+            const orderB = TASK_ORDERS['leasehold']?.[keyB] ?? 999;
+            return orderA - orderB;
+          },
+        );
+        for (const [taskKey, questions] of sortedTasks) {
+          const taskId = randomUUID();
+          await tx.passportSectionTask.create({
+            data: {
+              id: taskId,
+              passportSectionId: sectionId,
+              key: taskKey,
+              title: this.formatTaskKey(taskKey),
+              description: TASK_DESCRIPTIONS['leasehold']?.[taskKey] || null,
+              order: TASK_ORDERS['leasehold']?.[taskKey] || 999,
+            },
+          });
+          await tx.passportQuestion.createMany({
+            data: questions.map((groupedQ) => ({
+              passportSectionTaskId: taskId,
+              questionTemplateId: groupedQ.template.id,
+            })),
+          });
+        }
+      });
+
+      return { sectionAdded: true, sectionRemoved: false };
+    }
+
+    if (willBeLeasehold && existingSection?.skipped) {
+      await this.prisma.passportSection.update({
+        where: { id: existingSection.id },
+        data: { skipped: false },
+      });
+      return { sectionAdded: true, sectionRemoved: false };
+    }
+
+    if (!willBeLeasehold && existingSection && !existingSection.skipped) {
+      await this.prisma.passportSection.update({
+        where: { id: existingSection.id },
+        data: { skipped: true },
+      });
+      return { sectionAdded: false, sectionRemoved: true };
+    }
+
+    return { sectionAdded: false, sectionRemoved: false };
   }
 
   /**
@@ -1165,11 +1491,21 @@ export class PassportService {
     };
   }
 
-  /** Returns true for any tenure value that indicates leasehold ownership. */
+  /**
+   * Returns true for any tenure value that needs the Leasehold section's
+   * lease-term/ground-rent/service-charge disclosures. Share of Freehold
+   * flats genuinely hold a lease (plus a share in the freehold company) so
+   * they qualify too — previously missed by the plain 'leasehold' substring
+   * check. Commonhold and Flying Freehold deliberately do NOT qualify:
+   * Commonhold has its own separate disclosure path (the commonhold
+   * statement/unit-assessment questions already in Ownership Profile), and
+   * Flying Freehold is a freehold with support/access covenants, not lease
+   * terms.
+   */
   private isLeaseholdTenure(tenure: string | null): boolean {
     if (!tenure) return false;
     const t = tenure.toLowerCase();
-    return t.includes('leasehold') || t === 'l';
+    return t.includes('leasehold') || t.includes('share of freehold') || t === 'l';
   }
 
   private formatTaskKey(key: string): string {
@@ -2284,13 +2620,20 @@ export class PassportService {
         owner: { select: { id: true, firstName: true, lastName: true, email: true } },
         collaborators: { where: { userId } },
         buyerAccesses: { where: { userId } },
+        // Filtered to skipped: false - this is the dedicated buyer-facing
+        // read, previously unfiltered (getPassport's own client-side-only
+        // filtering never covered this method), so a buyer could see
+        // tenure-inapplicable sections/questions getPassport already hid
+        // from the owner. See the matching comment on getPassport above.
         sections: {
+          where: { skipped: false },
           orderBy: { order: 'asc' },
           include: {
             tasks: {
               orderBy: { order: 'asc' },
               include: {
                 passportQuestions: {
+                  where: { skipped: false },
                   include: {
                     questionTemplate: true,
                     answer: true,
@@ -2790,6 +3133,7 @@ export class PassportService {
       include: {
         collaborators: { where: { userId }, select: { id: true, sectionKeys: true } },
         sections: {
+          where: { skipped: false },
           orderBy: { order: 'asc' },
           select: {
             id: true,
@@ -3131,12 +3475,14 @@ export class PassportService {
       include: {
         property: true,
         sections: {
+          where: { skipped: false },
           orderBy: { order: 'asc' },
           include: {
             tasks: {
               orderBy: { order: 'asc' },
               include: {
                 passportQuestions: {
+                  where: { skipped: false },
                   include: { questionTemplate: true, answer: true },
                   orderBy: { createdAt: 'asc' },
                 },
@@ -3242,11 +3588,12 @@ export class PassportService {
         buyerAccesses: { where: { userId } },
         collaborators: { where: { userId } },
         sections: {
-          where: { key: sectionKey },
+          where: { key: sectionKey, skipped: false },
           include: {
             tasks: {
               include: {
                 passportQuestions: {
+                  where: { skipped: false },
                   include: { questionTemplate: true, answer: true },
                 },
               },

@@ -379,6 +379,15 @@ model Property {
   lastSoldPrice         Float?
   lastSoldDate          DateTime?
   councilTaxBand        String?
+  // Where `tenure` actually came from, and when — 'LAND_REGISTRY_PPD' (Price
+  // Paid F/L code match) or 'SELF_DECLARE' (claim-flow fallback). Neither
+  // EPC nor HM Land Registry's Owner/Occupier Verification API ever supply
+  // real legal tenure (EPC's own "tenure" field is occupancy status, not
+  // freehold/leasehold; OOV has no tenure field at all) — see tenure
+  // resolution in passport.service.ts activatePassport(). Used to show the
+  // seller where a prefilled/locked tenure answer came from.
+  tenureSource          String?
+  tenureResolvedAt      DateTime?
   // ── Council Tax Finder API (counciltaxfinder.com) — exact per-address figures ──
   councilTaxAnnual      Float? // £/yr for this exact address (e.g. 1377.60)
   councilTaxCouncilName String? // Billing council label (e.g. "NEWCASTLE UPON TYNE")
@@ -805,6 +814,12 @@ model PassportSection {
   // Vault visibility — drives whether this section is included in the
   // published Passport (PUBLIC) or kept private to the owner (PRIVATE).
   visibility  SectionVisibility     @default(PUBLIC)
+  // True when a post-issuance tenure correction made this section no
+  // longer applicable (e.g. Leasehold after switching to Freehold).
+  // Mirrors PassportQuestion.skipped exactly: hides the section everywhere
+  // without deleting any answers underneath, so switching tenure back
+  // restores it as-is. See passport.service.ts's tenure-correction helper.
+  skipped     Boolean               @default(false)
   createdAt   DateTime              @default(now())
   passport    Passport              @relation(fields: [passportId], references: [id], onDelete: Cascade)
   tasks       PassportSectionTask[]
@@ -1458,6 +1473,20 @@ model QuestionAnswer {
   // before this field existed; treated as "not theirs" for a collaborator
   // permission check, same as any other author.
   lastEditedByUserId   String?
+  // Generic auto-fill provenance (tenure/property-type/EPC-construction/
+  // council-tax prefills) — see computeProvenanceStatus's own long-standing
+  // comment anticipating exactly this: "nothing in this codebase currently
+  // auto-fills a Passport answer from Property/EPC/Land Registry data, so
+  // no write path sets sourceType to SOURCE_IMPORT yet." prefillSource is a
+  // short code (e.g. 'LAND_REGISTRY_PPD', 'OS_PLACES', 'EPC_REGISTER',
+  // 'SELF_DECLARE'); prefillSourceDate is whatever date the source itself
+  // carries (Land Registry transaction date, EPC certificate lodgement
+  // date) so the UI can show "as of DD/MM/YYYY" next to the disclaimer.
+  // `locked` is only ever true for the Ownership Profile tenure question —
+  // every other prefill stays freely editable.
+  prefillSource        String?
+  prefillSourceDate    DateTime?
+  locked               Boolean                 @default(false)
   passportQuestion     PassportQuestion        @relation(fields: [passportQuestionId], references: [id], onDelete: Cascade)
   // Vault document-level access - additive on top of the section-level
   // SectionVisibility toggle the mobile app still reads/writes untouched.
