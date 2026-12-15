@@ -15,7 +15,17 @@
 //
 // CSV column order: id, price, date, postcode, propType, newBuild, tenure,
 // saon, paon, street, locality, town, district, county, ppd_cat, status
-import { normalisePostcode } from '../property/property.service';
+// Deliberately duplicated (not imported) from property.service.ts: that
+// file imports PassportService from passport.service.ts, which is this
+// module's own caller — importing anything from property.service.ts here
+// closes a module-load cycle (passport.service.ts -> this file ->
+// property.service.ts -> passport.service.ts) that crashed the app on
+// boot in production ("Application failed to respond") even though
+// `tsc --noEmit` saw nothing wrong with it.
+function normalisePostcode(raw: string): string {
+  const s = raw.replace(/\s+/g, '').toUpperCase();
+  return s.length >= 5 ? `${s.slice(0, -3)} ${s.slice(-3)}` : s;
+}
 
 export interface PricePaidTenureResult {
   tenure: 'Freehold' | 'Leasehold';
