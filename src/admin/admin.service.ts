@@ -14,12 +14,6 @@ import {
   CURTAIN_ROOM_RULES,
   CURTAIN_OTHER_ROOMS_FINAL_ORDER,
 } from './curtain-room-rules';
-import {
-  SECTION_HELP_CONTENT,
-  TASK_HELP_CONTENT,
-  QUESTION_HELP_CONTENT,
-  toSlug,
-} from '../../prisma/passport-help-content';
 
 @Injectable()
 export class AdminService {
@@ -923,85 +917,5 @@ export class AdminService {
       });
     }
     return { action: 'marked "No central heating" exclusive' };
-  }
-
-  // One-off (2026-12-15): refresh helpContent for every section/question
-  // (all sections except leasehold, already fixed via fixLeaseholdHelpContent
-  // on 2026-12-14) from the corrected SECTION_HELP_CONTENT/TASK_HELP_CONTENT/
-  // QUESTION_HELP_CONTENT constants in prisma/passport-help-content.ts.
-  // Found the same bug patterns as leasehold: unfilled boilerplate templates
-  // (boundaries, noticesAndProposals, alterationsAndPlanning,
-  // guaranteesAndWarranties, environmental, services sellerGuidance),
-  // misaligned buyerGuidance describing a different section's topic
-  // (parking, otherCharges, occupiers, transactionInformation,
-  // fixturesAndFittings), a duplicated generic boilerplate paragraph
-  // bloating every ownershipProfile task/question's sellerGuidance, and a
-  // QUESTION_HELP_CONTENT entry stored under a stray empty-string key that
-  // never matched any real question. All fixed in passport-help-content.ts.
-  // Unlike fixLeaseholdHelpContent, this compares individual fields rather
-  // than JSON.stringify-ing the whole object, since Postgres JSONB does not
-  // preserve key order and a naive whole-object comparison produced false
-  // "needs update" positives even after a successful write.
-  private helpContentDiffers(
-    stored: Prisma.JsonValue | null,
-    fresh: { sellerGuidance: string; buyerGuidance: string; disclaimer?: string } | null,
-  ): boolean {
-    if (!fresh) return stored !== null;
-    if (stored === null || typeof stored !== 'object' || Array.isArray(stored)) return true;
-    const s = stored as Record<string, unknown>;
-    return (
-      (s.sellerGuidance ?? null) !== fresh.sellerGuidance ||
-      (s.buyerGuidance ?? null) !== fresh.buyerGuidance ||
-      (s.disclaimer ?? null) !== (fresh.disclaimer ?? null)
-    );
-  }
-
-  async fixAllHelpContent(dryRun: boolean): Promise<{ actions: string[] }> {
-    const actions: string[] = [];
-
-    const sections = await this.prisma.sectionTemplate.findMany({
-      where: { key: { not: 'leasehold' } },
-    });
-    for (const section of sections) {
-      const sectionHelp = SECTION_HELP_CONTENT[section.key];
-      if (!sectionHelp) continue;
-      const newHelpContent = {
-        sellerGuidance: sectionHelp.sellerGuidance,
-        buyerGuidance: sectionHelp.buyerGuidance,
-        disclaimer: sectionHelp.disclaimer || null,
-      };
-      if (this.helpContentDiffers(section.helpContent, sectionHelp)) {
-        actions.push(`SectionTemplate '${section.key}': helpContent updated`);
-        if (!dryRun) {
-          await this.prisma.sectionTemplate.update({
-            where: { key: section.key },
-            data: { helpContent: newHelpContent },
-          });
-        }
-      }
-    }
-
-    const questions = await this.prisma.questionTemplate.findMany({
-      where: { sectionKey: { not: 'leasehold' } },
-    });
-    for (const q of questions) {
-      const titleSlug = q.title ? toSlug(q.title) : '';
-      const questionKey = titleSlug ? `${q.sectionKey}.${q.taskKey}.${titleSlug}` : '';
-      const questionHelp = questionKey ? QUESTION_HELP_CONTENT[questionKey] : undefined;
-      const taskKey = `${q.sectionKey}.${q.taskKey}`;
-      const taskHelp = TASK_HELP_CONTENT[taskKey];
-      const helpData = questionHelp ?? taskHelp ?? null;
-      const newHelpContent: Prisma.InputJsonValue | typeof Prisma.JsonNull = helpData
-        ? { sellerGuidance: helpData.sellerGuidance, buyerGuidance: helpData.buyerGuidance, disclaimer: helpData.disclaimer || null }
-        : Prisma.JsonNull;
-      if (this.helpContentDiffers(q.helpContent, helpData)) {
-        actions.push(`QuestionTemplate ${q.id} (${q.sectionKey}.${q.taskKey} / "${q.title}"): helpContent updated`);
-        if (!dryRun) {
-          await this.prisma.questionTemplate.update({ where: { id: q.id }, data: { helpContent: newHelpContent } });
-        }
-      }
-    }
-
-    return { actions };
   }
 }

@@ -464,24 +464,6 @@ export class AdminController {
     return { dryRun: isDryRun, ...result };
   }
 
-  @Post('maintenance/fix-all-help-content')
-  @ApiOperation({ summary: 'Refresh helpContent for every section except leasehold (admin, one-off)', description: 'Re-applies SECTION_HELP_CONTENT/TASK_HELP_CONTENT/QUESTION_HELP_CONTENT onto the live SectionTemplate/QuestionTemplate rows for every section other than leasehold (already fixed separately) - fixes unfilled boilerplate sellerGuidance, misaligned buyerGuidance, duplicated boilerplate, and a stray empty-key entry. Idempotent - safe to re-run. Defaults to a dry run.' })
-  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
-  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
-  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
-  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
-  @HttpCode(HttpStatus.OK)
-  async fixAllHelpContent(
-    @Headers('x-admin-secret') secret: string,
-    @Query('dryRun') dryRun: string,
-    @Ip() ip: string,
-  ) {
-    this.guard(secret, ip, 'POST /admin/maintenance/fix-all-help-content');
-    const isDryRun = dryRun !== 'false';
-    const result = await this.adminService.fixAllHelpContent(isDryRun);
-    return { dryRun: isDryRun, ...result };
-  }
-
   /** Read-only: every FounderNumber row, for reviewing before a one-off
    * sequence reset. */
   @Get('founder-numbers')
