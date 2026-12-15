@@ -269,27 +269,6 @@ export class AdminController {
     return { dryRun: isDryRun, ...result };
   }
 
-  /** One-off (2026-12-15): wires dependsOn onto the 4 Ownership Profile
-   * tenure-specific follow-ups that were shown to every seller regardless
-   * of tenure. Remove this route + its service method once applied. */
-  @Post('maintenance/fix-ownership-profile-tenure-depends-on')
-  @ApiOperation({ summary: 'Fix Ownership Profile tenure-question dependsOn gating (admin, one-off)', description: 'Wires dependsOn onto the shared-ownership/lease/commonhold follow-up questions in give_your_home_a_story so they only show for the matching tenure. Idempotent. Defaults to a dry run.' })
-  @ApiHeader({ name: 'x-admin-secret', description: 'Shared admin secret' })
-  @ApiQuery({ name: 'dryRun', required: false, description: "'false' to apply; any other value (or omitted) only reports what would change." })
-  @ApiResponse({ status: 200, description: 'The list of actions taken (or that would be taken).' })
-  @ApiResponse({ status: 403, description: 'x-admin-secret is missing or incorrect.' })
-  @HttpCode(HttpStatus.OK)
-  async fixOwnershipProfileTenureDependsOn(
-    @Headers('x-admin-secret') secret: string,
-    @Query('dryRun') dryRun: string,
-    @Ip() ip: string,
-  ) {
-    this.guard(secret, ip, 'POST /admin/maintenance/fix-ownership-profile-tenure-depends-on');
-    const isDryRun = dryRun !== 'false';
-    const result = await this.adminService.fixOwnershipProfileTenureDependsOn(isDryRun);
-    return { dryRun: isDryRun, ...result };
-  }
-
   /** Read-only: raw QuestionTemplate rows for a section/task, for reviewing
    * content before writing a one-off fix (the live DB often diverges from
    * prisma/seed.ts after iterative admin-endpoint edits, so this is read
