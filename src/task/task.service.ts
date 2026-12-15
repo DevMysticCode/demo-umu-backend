@@ -112,6 +112,9 @@ export class TaskService {
             answerText: true,
             answerJson: true,
             fileUrl: true,
+            prefillSource: true,
+            prefillSourceDate: true,
+            locked: true,
           },
         },
       },
@@ -179,6 +182,16 @@ export class TaskService {
       // navigation rather than presenting it.
       skipped: question.skipped,
       dependsOn: question.questionTemplate.dependsOn ?? null,
+      // Auto-fill provenance (tenure/property-type/EPC/council-tax
+      // prefills) - locked is only ever true for the Ownership Profile
+      // tenure question today; frontends should render a locked answer
+      // read-only with a disclaimer built from prefillSource/
+      // prefillSourceDate, plus (for the tenure question specifically) a
+      // correction entry point via POST :questionId/tenure-correction/
+      // preview and /confirm.
+      prefillSource: question.answer?.prefillSource ?? null,
+      prefillSourceDate: question.answer?.prefillSourceDate ?? null,
+      locked: question.answer?.locked ?? false,
     }));
 
     return transformedQuestions;
