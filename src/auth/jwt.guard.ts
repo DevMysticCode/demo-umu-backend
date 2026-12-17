@@ -28,10 +28,17 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid authorization header');
     }
 
-    let decoded: { sub: string; email: string; iat: number };
+    let decoded: { sub: string; email: string; iat: number; purpose?: unknown };
     try {
       decoded = this.jwtService.verify(token);
     } catch (error) {
+      throw new UnauthorizedException('Invalid or expired token');
+    }
+
+    // Access tokens never carry a `purpose` claim. Single-purpose tokens
+    // signed with the same secret (verify-otp's signupToken, the
+    // password-reset resetToken) must not double as bearer credentials.
+    if (decoded.purpose !== undefined) {
       throw new UnauthorizedException('Invalid or expired token');
     }
 

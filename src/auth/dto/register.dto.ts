@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsDateString,
   IsIn,
+  IsNotEmpty,
   Matches,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -62,4 +63,10 @@ export class RegisterDto {
   @IsOptional()
   @IsIn(['male', 'female', 'other'])
   gender?: string;
+
+  @ApiProperty({ description: 'The single-use `signupToken` returned by POST /auth/verify-otp for this same email (valid 30 minutes). Proves ownership of the email; registration is refused without it.' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(4096)
+  signupToken: string;
 }

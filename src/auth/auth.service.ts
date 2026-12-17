@@ -1,7 +1,6 @@
 import {
   Injectable,
   UnauthorizedException,
-  ConflictException,
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
@@ -225,12 +224,12 @@ export class AuthService {
 
   // "Create UMU account" — 250 pts per the client's Major Actions Points
   // Framework, seeded with verificationRequired: true (points are meant to
-  // sit PENDING until email/mobile is verified). Both of this service's
-  // "a brand new account just became verified" moments — OTP verification
-  // and the legacy direct-register path — already only call this once the
-  // account IS verified, so award() would write PENDING and nothing would
-  // ever confirm it; immediately confirming afterwards is what actually
-  // realises the "pending until verified" intent for these two flows.
+  // sit PENDING until email/mobile is verified). This service's only
+  // "a brand new account just became verified" moment — OTP verification
+  // (register no longer creates accounts) — already only calls this once
+  // the account IS verified, so award() would write PENDING and nothing
+  // would ever confirm it; immediately confirming afterwards is what
+  // actually realises the "pending until verified" intent.
   // subjectId = userId, so this can only ever fire once per account.
   // Never allowed to block signup.
   private grantAccountCreatedPoints(userId: string) {
@@ -427,10 +426,17 @@ export class AuthService {
 
     const { token, refreshToken } = await this.issueTokenPair(user.id, user.email);
 
+    // Proof for the follow-on POST /auth/register ("finish signup") step:
+    // purpose-locked, short-lived, single-use, and bound to this account's
+    // id and email. register() refuses to touch an account without it -
+    // a fresh password alone was never proof of owning the email.
+    const signupToken = this.issueSignupToken(user.id, user.email);
+
     return {
       message: 'Email verified successfully',
       token,
       refreshToken,
+      signupToken,
       user: {
         id: user.id,
         email: user.email,
@@ -439,6 +445,68 @@ export class AuthService {
     };
   }
 
+  // Lifetime of the verify-otp -> register proof. Long enough for the
+  // create-account form that some apps show between the two calls, short
+  // enough that a leaked value goes stale quickly.
+  private readonly SIGNUP_TOKEN_TTL = '30m';
+
+  // One message for every refusal below (no token, bad/expired/replayed
+  // token, token for another email or account), so the response never
+  // reveals whether an account exists for the submitted email.
+  private readonly REGISTER_PROOF_REQUIRED =
+    'Please verify your email with the code we sent before completing registration.';
+
+  private issueSignupToken(userId: string, email: string): string {
+    return this.jwtService.sign(
+      { sub: userId, email, purpose: 'signup_completion', jti: crypto.randomUUID() },
+      { expiresIn: this.SIGNUP_TOKEN_TTL },
+    );
+  }
+
+  /**
+   * Checks the signupToken issued by verifyOtp and returns the account it
+   * belongs to. Single-use via the same jti ledger resetPassword uses
+   * (UsedResetToken: jti values are random UUIDs, so the two token kinds
+   * cannot collide). Throws REGISTER_PROOF_REQUIRED on every failure.
+   */
+  private async consumeSignupToken(signupToken: string | undefined, email: string) {
+    const refuse = () => new UnauthorizedException(this.REGISTER_PROOF_REQUIRED);
+    if (!signupToken) throw refuse();
+
+    type SignupPayload = { sub: string; email: string; purpose: string; jti?: string; exp: number };
+    let payload: SignupPayload;
+    try {
+      payload = this.jwtService.verify<SignupPayload>(signupToken);
+    } catch {
+      throw refuse();
+    }
+    if (payload.purpose !== 'signup_completion' || !payload.jti || payload.email !== email) {
+      throw refuse();
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { id: payload.sub } });
+    if (!user || !user.isVerified || user.email !== email) {
+      throw refuse();
+    }
+
+    try {
+      await this.prisma.usedResetToken.create({
+        data: { jti: payload.jti, expiresAt: new Date(payload.exp * 1000) },
+      });
+    } catch {
+      // Unique constraint violation = this signupToken was already used.
+      throw refuse();
+    }
+    return user;
+  }
+
+  /**
+   * "Finish signup": sets the password and profile on the account whose
+   * email was just proven via verify-otp. Requires the signupToken that
+   * verify-otp returned. Never creates an account (request-otp creates the
+   * placeholder, verify-otp marks it verified) and never modifies an
+   * account without that proof.
+   */
   async register(dto: RegisterDto) {
     const {
       email,
@@ -449,12 +517,10 @@ export class AuthService {
       dob,
       postcode,
       gender,
+      signupToken,
     } = dto;
 
-    // Check if user exists
-    const existingUser = await this.prisma.user.findUnique({
-      where: { email },
-    });
+    const existingUser = await this.consumeSignupToken(signupToken, email);
 
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -462,52 +528,34 @@ export class AuthService {
     // Parse DOB if provided
     const dobDate = dob ? new Date(dob) : null;
 
-    let user: Awaited<ReturnType<typeof this.prisma.user.findUnique>>;
+    // Same rule as changePassword/resetPassword: bearer tokens issued
+    // before this instant stop working (JwtAuthGuard). Rounded down to the
+    // whole second because JWT `iat` has one-second resolution - otherwise
+    // the access token issued a few lines below, in the same second, would
+    // itself be rejected.
+    const passwordChangedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
 
-    if (existingUser) {
-      // If user exists and is verified (from OTP), update their details
-      if (existingUser.isVerified) {
-        user = await this.prisma.user.update({
-          where: { email },
-          data: {
-            password: hashedPassword,
-            firstName,
-            lastName,
-            phone,
-            dob: dobDate,
-            postcode,
-            gender,
-          },
-        });
-      } else {
-        throw new ConflictException('Email already registered');
-      }
-    } else {
-      // Create new user if doesn't exist
-      user = await this.prisma.user.create({
-        data: {
-          email,
-          password: hashedPassword,
-          firstName,
-          lastName,
-          phone,
-          dob: dobDate,
-          postcode,
-          gender,
-          isVerified: true,
-        },
-      });
-      this.grantAccountCreatedPoints(user.id);
-    }
-
-    if (!user) {
-      throw new ConflictException('Failed to create or update user');
-    }
+    const user = await this.prisma.user.update({
+      where: { id: existingUser.id },
+      data: {
+        password: hashedPassword,
+        firstName,
+        lastName,
+        phone,
+        dob: dobDate,
+        postcode,
+        gender,
+        passwordChangedAt,
+      },
+    });
+    // Refresh tokens are opaque, so revoke them explicitly (see
+    // changePassword). The caller gets a fresh pair below.
+    await this.revokeAllRefreshTokensForUser(user.id);
 
     // Auto-accept any "add collaborator" invites an owner sent to this
     // email before this account existed. Safe without a click-through
-    // token: verifying the OTP for this email during signup already
-    // proves the person registering owns it.
+    // token only because consumeSignupToken above has just proven, via
+    // the verify-otp signupToken, that the caller controls this email.
     void this.passportService
       .acceptPendingCollaboratorInvites(user.id, user.email)
       .catch((err) =>

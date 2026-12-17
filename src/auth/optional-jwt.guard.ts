@@ -22,6 +22,10 @@ export class OptionalJwtAuthGuard implements CanActivate {
     if (bearer !== 'Bearer' || !token) return true;
     try {
       const decoded = this.jwtService.verify(token);
+      // Single-purpose tokens (signupToken, resetToken) carry `purpose`
+      // and are not access tokens - treat them as anonymous, as
+      // JwtAuthGuard rejects them.
+      if (decoded.purpose !== undefined) return true;
       request.user = { id: decoded.sub, email: decoded.email };
     } catch {
       // Bad token silently ignored — anonymous flow continues.

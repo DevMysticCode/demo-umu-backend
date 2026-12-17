@@ -95,7 +95,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Verify a sign-up OTP and complete account creation',
     description:
-      'Consumes the 6-digit code sent by request-otp, marks the account verified, awards sign-up points, and issues a fresh access/refresh token pair. The refresh token is set as an httpOnly cookie scoped to the calling app\'s own path (identified by the X-Umu-App header), never returned in the JSON body.',
+      'Consumes the 6-digit code sent by request-otp, marks the account verified, awards sign-up points, and issues a fresh access/refresh token pair. The refresh token is set as an httpOnly cookie scoped to the calling app\'s own path (identified by the X-Umu-App header), never returned in the JSON body. Also returns a single-use signupToken (30 minutes) that POST /auth/register requires.',
   })
   @ApiResponse({
     status: 201,
@@ -105,6 +105,7 @@ export class AuthController {
       properties: {
         message: { type: 'string' },
         token: { type: 'string', description: 'Access token (JWT, 1 hour)' },
+        signupToken: { type: 'string', description: 'Single-use proof of email ownership for POST /auth/register (30 minutes)' },
         user: { type: 'object', properties: { id: { type: 'string' }, email: { type: 'string' }, isVerified: { type: 'boolean' } } },
       },
     },
@@ -129,7 +130,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Complete registration with password and profile details',
     description:
-      'Creates a new account, or fills in profile details on an already-OTP-verified placeholder account. Also auto-accepts any passport collaborator invites that were sent to this email before the account existed. Issues a fresh access/refresh token pair (refresh token set as an httpOnly cookie scoped to the calling app, per X-Umu-App).',
+      'Finish signup: sets the password and profile details on the account whose email was verified via request-otp + verify-otp. Requires the single-use signupToken returned by verify-otp for the same email; never creates an account and never modifies one without that token. Setting the password signs out every earlier session (passwordChangedAt, refresh tokens revoked). Also auto-accepts any passport collaborator invites that were sent to this email before the account existed. Issues a fresh access/refresh token pair (refresh token set as an httpOnly cookie scoped to the calling app, per X-Umu-App).',
   })
   @ApiResponse({
     status: 201,
@@ -143,8 +144,8 @@ export class AuthController {
       },
     },
   })
-  @ApiResponse({ status: 400, description: 'X-Umu-App header is missing or unrecognised.' })
-  @ApiResponse({ status: 409, description: 'Email is already registered to a verified account.' })
+  @ApiResponse({ status: 400, description: 'X-Umu-App header is missing or unrecognised, or a body field (including signupToken) is missing or invalid.' })
+  @ApiResponse({ status: 401, description: 'signupToken is missing, invalid, expired, already used, or not for this email. The same response is returned whether or not an account exists for the email; nothing is changed and no token is issued.' })
   @ApiResponse({ status: 429, description: 'More than 5 requests/minute from this IP.' })
   @ApiHeader({ name: 'x-umu-app', description: "Which frontend is calling ('mobile' | 'website-new' | 'integration') - determines the refresh cookie's path scope." })
   @Throttle(AUTH_THROTTLE)

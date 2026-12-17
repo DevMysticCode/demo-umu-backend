@@ -28,7 +28,7 @@ jest.mock('resend', () => ({
   })),
 }));
 
-import { ConflictException, UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import { AuthService } from './auth.service';
 
 function makeService() {
@@ -129,85 +129,266 @@ describe('verifyOtp', () => {
     expect(jwtStub.sign).toHaveBeenCalledWith({ sub: 'user-1', email: 'x@y.com' });
     expect(res.token).toBe('mock-jwt-token');
   });
+
+  it('also returns a purpose-locked, single-use, 30-min signupToken for the register step', async () => {
+    const { svc, prismaStub, jwtStub } = makeService();
+    prismaStub.otpCode.findFirst.mockResolvedValue({ id: 'otp-1', code: '123456', attempts: 0 });
+    prismaStub.user.update.mockResolvedValue({ id: 'user-1', email: 'x@y.com', isVerified: true });
+
+    const res = await svc.verifyOtp({ email: 'x@y.com', code: '123456' });
+
+    expect(jwtStub.sign).toHaveBeenCalledWith(
+      { sub: 'user-1', email: 'x@y.com', purpose: 'signup_completion', jti: expect.any(String) },
+      { expiresIn: '30m' },
+    );
+    expect(res.signupToken).toBe('mock-jwt-token');
+  });
 });
 
 describe('register', () => {
+  // Fictional fixtures only.
+  const EMAIL = 'fictional.ada@example.test';
   const dto = {
-    email: 'new@y.com',
+    email: EMAIL,
     password: 'plaintext-pass',
     firstName: 'A',
     lastName: 'B',
-    phone: '07000',
+    phone: '+447700900123',
     dob: '1990-01-01',
-    postcode: 'SW1A',
-    gender: 'na',
+    postcode: 'ZZ1 1ZZ',
+    gender: 'other',
+  };
+  const VALID_PAYLOAD = {
+    sub: 'user-1',
+    email: EMAIL,
+    purpose: 'signup_completion',
+    jti: 'jti-signup-1',
+    exp: Math.floor(Date.now() / 1000) + 1800,
+  };
+  const VERIFIED_USER = {
+    id: 'user-1',
+    email: EMAIL,
+    isVerified: true,
+    password: '',
+    firstName: 'Original',
+    lastName: 'Owner',
   };
 
-  it('hashes the password with bcrypt cost 10 (not plaintext)', async () => {
-    const { svc, prismaStub } = makeService();
-    prismaStub.user.findUnique.mockResolvedValue(null);
-    prismaStub.user.create.mockResolvedValue({
-      id: 'user-1',
-      email: dto.email,
-      isVerified: false,
-    });
-
-    await svc.register(dto as any);
-
-    expect(bcryptHash).toHaveBeenCalledWith('plaintext-pass', 10);
-    // CRITICAL: never persist the plain-text password.
-    expect(prismaStub.user.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ password: '$2b$10$mockedhash' }),
-      }),
-    );
-  });
-
-  it('refuses to overwrite an UNVERIFIED existing account (409)', async () => {
-    // Semantics: someone started OTP signup and never verified, then
-    // tries to "register" — block to prevent take-over of a pending slot.
-    // Verified-existing is the legitimate "finish your signup" update
-    // path and stays allowed.
-    const { svc, prismaStub } = makeService();
-    prismaStub.user.findUnique.mockResolvedValue({
-      email: dto.email,
-      isVerified: false,
-    });
-
-    await expect(svc.register(dto as any)).rejects.toThrow(ConflictException);
-    expect(prismaStub.user.create).not.toHaveBeenCalled();
+  // Nothing may be written, issued or accepted when proof is missing/invalid.
+  function expectNoSideEffects(stubs: ReturnType<typeof makeService>) {
+    const { prismaStub, jwtStub, passportServiceStub, rewardsStub } = stubs;
     expect(prismaStub.user.update).not.toHaveBeenCalled();
+    expect(prismaStub.user.create).not.toHaveBeenCalled();
+    expect(prismaStub.refreshToken.create).not.toHaveBeenCalled();
+    expect(prismaStub.refreshToken.updateMany).not.toHaveBeenCalled();
+    expect(jwtStub.sign).not.toHaveBeenCalled();
+    expect(passportServiceStub.acceptPendingCollaboratorInvites).not.toHaveBeenCalled();
+    expect(rewardsStub.award).not.toHaveBeenCalled();
+    expect(bcryptHash).not.toHaveBeenCalled();
+  }
+
+  async function refusal(stubs: ReturnType<typeof makeService>, body: any) {
+    const err = await stubs.svc.register(body).then(
+      () => null,
+      (e) => e,
+    );
+    expect(err).toBeInstanceOf(UnauthorizedException);
+    return err as UnauthorizedException;
+  }
+
+  // ── Criterion 1: an existing verified account is never touched without proof ──
+
+  it('REFUSES a verified existing account when no signupToken is supplied (no write, no token, no invite)', async () => {
+    const stubs = makeService();
+    stubs.prismaStub.user.findUnique.mockResolvedValue(VERIFIED_USER);
+
+    await refusal(stubs, { ...dto });
+    expectNoSideEffects(stubs);
+    expect(stubs.prismaStub.usedResetToken.create).not.toHaveBeenCalled();
   });
 
-  it('updates the existing user when they are already verified (finish-signup path)', async () => {
-    const { svc, prismaStub } = makeService();
-    prismaStub.user.findUnique.mockResolvedValue({
-      email: dto.email,
-      isVerified: true,
-    });
-    prismaStub.user.update.mockResolvedValue({
-      id: 'user-1',
-      email: dto.email,
-      isVerified: true,
+  it('REFUSES a verified existing account when the signupToken does not verify (forged/expired)', async () => {
+    const stubs = makeService();
+    stubs.prismaStub.user.findUnique.mockResolvedValue(VERIFIED_USER);
+    stubs.jwtStub.verify.mockImplementation(() => {
+      throw new Error('invalid signature');
     });
 
-    const res = await svc.register(dto as any);
-    expect(prismaStub.user.update).toHaveBeenCalled();
-    expect(res.token).toBe('mock-jwt-token');
+    await refusal(stubs, { ...dto, signupToken: 'forged' });
+    expectNoSideEffects(stubs);
   });
 
-  it('returns JWT on successful registration', async () => {
-    const { svc, prismaStub, jwtStub } = makeService();
-    prismaStub.user.findUnique.mockResolvedValue(null);
-    prismaStub.user.create.mockResolvedValue({
-      id: 'user-1',
-      email: dto.email,
-      isVerified: false,
+  it('REFUSES a token with another purpose (e.g. a password-reset token or plain access token)', async () => {
+    for (const payload of [
+      { ...VALID_PAYLOAD, purpose: 'password_reset' },
+      { sub: 'user-1', email: EMAIL, iat: 1 }, // ordinary access token
+    ]) {
+      const stubs = makeService();
+      stubs.prismaStub.user.findUnique.mockResolvedValue(VERIFIED_USER);
+      stubs.jwtStub.verify.mockReturnValue(payload);
+
+      await refusal(stubs, { ...dto, signupToken: 'x' });
+      expectNoSideEffects(stubs);
+    }
+  });
+
+  it('REFUSES a valid signupToken issued for a DIFFERENT email', async () => {
+    const stubs = makeService();
+    stubs.jwtStub.verify.mockReturnValue({ ...VALID_PAYLOAD, email: 'fictional.other@example.test' });
+    stubs.prismaStub.user.findUnique.mockResolvedValue(VERIFIED_USER);
+
+    await refusal(stubs, { ...dto, signupToken: 'x' });
+    expectNoSideEffects(stubs);
+    expect(stubs.prismaStub.usedResetToken.create).not.toHaveBeenCalled();
+  });
+
+  it('REFUSES when the token account no longer matches the email (account email changed)', async () => {
+    const stubs = makeService();
+    stubs.jwtStub.verify.mockReturnValue(VALID_PAYLOAD);
+    stubs.prismaStub.user.findUnique.mockResolvedValue({
+      ...VERIFIED_USER,
+      email: 'fictional.renamed@example.test',
     });
 
-    const res = await svc.register(dto as any);
-    expect(jwtStub.sign).toHaveBeenCalled();
+    await refusal(stubs, { ...dto, signupToken: 'x' });
+    expectNoSideEffects(stubs);
+  });
+
+  it('REFUSES a replayed signupToken (jti already consumed)', async () => {
+    const stubs = makeService();
+    stubs.jwtStub.verify.mockReturnValue(VALID_PAYLOAD);
+    stubs.prismaStub.user.findUnique.mockResolvedValue(VERIFIED_USER);
+    stubs.prismaStub.usedResetToken.create.mockRejectedValue(new Error('P2002 unique'));
+
+    await refusal(stubs, { ...dto, signupToken: 'x' });
+    expectNoSideEffects(stubs);
+  });
+
+  it('REFUSES an UNVERIFIED account (placeholder from request-otp) even with an otherwise valid token', async () => {
+    const stubs = makeService();
+    stubs.jwtStub.verify.mockReturnValue(VALID_PAYLOAD);
+    stubs.prismaStub.user.findUnique.mockResolvedValue({ ...VERIFIED_USER, isVerified: false });
+
+    await refusal(stubs, { ...dto, signupToken: 'x' });
+    expectNoSideEffects(stubs);
+  });
+
+  // ── Criterion 3: no unproven account creation, no unproven invite acceptance ──
+
+  it('NEVER creates an account for an unknown email without proof (and accepts no invite)', async () => {
+    const stubs = makeService();
+    stubs.prismaStub.user.findUnique.mockResolvedValue(null);
+
+    await refusal(stubs, { ...dto, email: 'fictional.unknown@example.test' });
+    expectNoSideEffects(stubs);
+  });
+
+  it('NEVER creates an account even when a token names a user id that does not exist', async () => {
+    const stubs = makeService();
+    stubs.jwtStub.verify.mockReturnValue(VALID_PAYLOAD);
+    stubs.prismaStub.user.findUnique.mockResolvedValue(null);
+
+    await refusal(stubs, { ...dto, signupToken: 'x' });
+    expectNoSideEffects(stubs);
+  });
+
+  // ── Criterion 4: uniform refusal, no echoed personal data ──
+
+  it('gives the SAME refusal for verified, unverified and unknown emails (no enumeration, no PII echo)', async () => {
+    const responses: unknown[] = [];
+    for (const existing of [VERIFIED_USER, { ...VERIFIED_USER, isVerified: false }, null]) {
+      const stubs = makeService();
+      stubs.prismaStub.user.findUnique.mockResolvedValue(existing);
+      const err = await refusal(stubs, { ...dto });
+      responses.push({ status: err.getStatus(), body: err.getResponse() });
+      // The token is checked before any lookup by the submitted email.
+      expect(stubs.prismaStub.user.findUnique).not.toHaveBeenCalled();
+      expect(JSON.stringify(err.getResponse())).not.toContain('Original');
+      expect(JSON.stringify(err.getResponse())).not.toContain('Owner');
+    }
+    expect(responses[1]).toEqual(responses[0]);
+    expect(responses[2]).toEqual(responses[0]);
+  });
+
+  // ── Criteria 2 and 5: the legitimate finish-signup path ──
+
+  function validStubs() {
+    const stubs = makeService();
+    stubs.jwtStub.verify.mockReturnValue(VALID_PAYLOAD);
+    stubs.prismaStub.user.findUnique.mockResolvedValue(VERIFIED_USER);
+    stubs.prismaStub.user.update.mockImplementation(async ({ data }: any) => ({
+      ...VERIFIED_USER,
+      ...data,
+    }));
+    return stubs;
+  }
+
+  it('with a valid signupToken: consumes it once, then updates the proven account by id with a bcrypt-10 hash', async () => {
+    const stubs = validStubs();
+    const order: string[] = [];
+    stubs.prismaStub.usedResetToken.create.mockImplementation(async () => order.push('consume'));
+    stubs.prismaStub.user.update.mockImplementation(async ({ data }: any) => {
+      order.push('update');
+      return { ...VERIFIED_USER, ...data };
+    });
+
+    await stubs.svc.register({ ...dto, signupToken: 'valid' } as any);
+
+    expect(stubs.jwtStub.verify).toHaveBeenCalledWith('valid');
+    expect(stubs.prismaStub.user.findUnique).toHaveBeenCalledWith({ where: { id: 'user-1' } });
+    expect(stubs.prismaStub.usedResetToken.create).toHaveBeenCalledWith({
+      data: { jti: 'jti-signup-1', expiresAt: new Date(VALID_PAYLOAD.exp * 1000) },
+    });
+    expect(order).toEqual(['consume', 'update']);
+    expect(bcryptHash).toHaveBeenCalledWith('plaintext-pass', 10);
+    expect(stubs.prismaStub.user.update).toHaveBeenCalledWith({
+      where: { id: 'user-1' },
+      data: expect.objectContaining({
+        // CRITICAL: never persist the plain-text password.
+        password: '$2b$10$mockedhash',
+        firstName: 'A',
+        lastName: 'B',
+      }),
+    });
+    expect(stubs.prismaStub.user.create).not.toHaveBeenCalled();
+  });
+
+  it('with a valid signupToken: sets passwordChangedAt (whole second, so the new token survives) and revokes refresh tokens', async () => {
+    const stubs = validStubs();
+    const before = Date.now();
+
+    await stubs.svc.register({ ...dto, signupToken: 'valid' } as any);
+
+    const data = stubs.prismaStub.user.update.mock.calls[0][0].data;
+    expect(data.passwordChangedAt).toBeInstanceOf(Date);
+    expect(data.passwordChangedAt.getMilliseconds()).toBe(0);
+    expect(data.passwordChangedAt.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(data.passwordChangedAt.getTime()).toBeGreaterThan(before - 1000);
+    expect(stubs.prismaStub.refreshToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'user-1', revokedAt: null },
+      data: { revokedAt: expect.any(Date) },
+    });
+  });
+
+  it('with a valid signupToken: accepts pending invites for the proven account and returns a fresh token pair', async () => {
+    const stubs = validStubs();
+
+    const res = await stubs.svc.register({ ...dto, signupToken: 'valid' } as any);
+
+    expect(stubs.passportServiceStub.acceptPendingCollaboratorInvites).toHaveBeenCalledWith(
+      'user-1',
+      EMAIL,
+    );
+    expect(stubs.jwtStub.sign).toHaveBeenCalledWith({ sub: 'user-1', email: EMAIL });
+    expect(stubs.prismaStub.refreshToken.create).toHaveBeenCalled();
     expect(res.token).toBe('mock-jwt-token');
+    expect(res.user).toEqual({
+      id: 'user-1',
+      email: EMAIL,
+      firstName: 'A',
+      lastName: 'B',
+      isVerified: true,
+    });
   });
 });
 
